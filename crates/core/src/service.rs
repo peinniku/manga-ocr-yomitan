@@ -175,8 +175,7 @@ impl Service {
     // --- lookup ----------------------------------------------------------------
 
     pub fn lookup(&self, text: &str, offset: usize) -> Result<LookupResponse> {
-        let bases = tokenize::bases_at(text, offset);
-        let result = lookup::lookup(&self.db, text, offset, &bases)?;
+        let result = lookup::lookup_at_cursor(&self.db, text, offset)?;
         let saved = result
             .entries
             .iter()
@@ -187,7 +186,8 @@ impl Service {
 
     /// Definitions of a word from every enabled dictionary (snapshot for a card).
     pub fn definitions(&self, expression: &str, reading: &str) -> Result<(Vec<Definition>, Option<String>)> {
-        let r = lookup::lookup(&self.db, expression, 0, &[])?;
+        // As the popup shows it (names folded into one entry).
+        let r = lookup::lookup_at_cursor(&self.db, expression, 0)?;
         let mut defs = Vec::new();
         let mut freq = None;
         for e in r.entries.iter().filter(|e| e.expression == expression && (reading.is_empty() || e.reading == reading)) {
@@ -196,6 +196,11 @@ impl Service {
             }
             freq = freq.or_else(|| e.frequencies.first().and_then(|f| f.display.clone()));
             defs.push(Definition { dict: e.dict.clone(), def_tags: e.def_tags.clone(), glossary: e.glossary.clone() });
+        }
+        if defs.is_empty() {
+            if let Some(e) = lookup::name_entry(expression).filter(|e| reading.is_empty() || e.reading == reading) {
+                defs.push(Definition { dict: e.dict, def_tags: e.def_tags, glossary: e.glossary });
+            }
         }
         Ok((defs, freq))
     }
@@ -231,7 +236,7 @@ impl Service {
         } else if let (Some(key), Some(bbox)) = (&req.image_key, req.crop) {
             let img = self.images.lock().unwrap_or_else(|e| e.into_inner()).get(key);
             if let Some(img) = img {
-                card.media_id = Some(cards::save_crop(&self.db, &img, bbox, 12.0)?);
+                card.media_id = Some(cards::save_crop(&self.db, &img, bbox)?);
             }
         }
         cards::save_card(&self.db, &card)?;

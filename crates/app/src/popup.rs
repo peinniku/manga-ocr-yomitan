@@ -4,8 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use picyomi_core::service::LookupResponse;
@@ -17,8 +16,14 @@ use crate::state::svc;
 
 actions!(popup, [ClosePopup]);
 
-const W: f32 = 440.;
-const H: f32 = 480.;
+/// Card width; its height follows the content, up to MAX_H.
+const W: f32 = 380.;
+const MAX_H: f32 = 440.;
+/// Height to open with, before the content is measured.
+const FIRST_H: f32 = 150.;
+/// Margin around the card inside the window. None: macOS draws the window's
+/// shadow and border around the whole window, so the card fills it.
+const M: f32 = 0.;
 /// Gap between the looked-up word and the popup.
 const GAP: f64 = 8.;
 
@@ -30,8 +35,11 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Default)]
 struct Windows {
     popup: Option<(AnyWindowHandle, Entity<PopupView>)>,
-    /// Popup frame in global points: x, y, w, h.
+    /// Card frame in global points: x, y, w, h.
     popup_rect: Option<[f64; 4]>,
+    /// What the popup is placed next to (global points), and the card's measured height.
+    anchor: Option<[f64; 4]>,
+    card_h: f32,
     overlay: Option<(AnyWindowHandle, Entity<Highlight>)>,
 }
 impl Global for Windows {}
@@ -40,6 +48,8 @@ pub struct PopupView {
     focus: FocusHandle,
     panel: Entity<LookupPanel>,
     status: Option<String>,
+    /// Keys the fade-in, so it plays once per opened window.
+    opened: usize,
 }
 
 impl PopupView {
@@ -53,32 +63,68 @@ impl PopupView {
 impl Render for PopupView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        v_flex()
+        let card = v_flex()
             .id("popup")
             .key_context("Popup")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close))
-            .size_full()
+            .relative()
+            .flex_none()
+            .w_full()
+            .max_h(px(MAX_H))
             .overflow_hidden()
             .rounded_xl()
             .border_1()
             .border_color(theme.border)
-            .px_4()
-            .pt_2()
-            .pb_3()
-            .gap_2()
             .bg(theme.background)
+            .px_4()
+            .py_3()
+            .gap_2()
             .text_color(theme.foreground)
-            .child(
-                h_flex()
-                    .flex_none()
-                    .child(div().text_xs().text_color(theme.muted_foreground).child("pic_yomi"))
-                    .child(div().flex_1())
-                    .child(Button::new("close").ghost().xsmall().icon(IconName::Close).on_click(cx.listener(|this, _, w, cx| this.close(&ClosePopup, w, cx)))),
-            )
             .when_some(self.status.clone(), |d, s| d.child(div().flex_none().text_sm().text_color(theme.muted_foreground).child(s)))
-            .child(div().flex_1().min_h_0().child(self.panel.clone()))
+            .child(self.panel.clone())
+            // Measure the card; the window then takes its size.
+            .child(
+                canvas(
+                    |bounds, _, cx| {
+                        let h = f32::from(bounds.size.height);
+                        let w = cx.default_global::<Windows>();
+                        if (w.card_h - h).abs() > 0.5 {
+                            w.card_h = h;
+                            cx.defer(move |cx| fit_popup(cx));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
+        div().size_full().p(px(M)).child(card.with_animation(
+            ("popup-in", self.opened),
+            Animation::new(Duration::from_millis(140)),
+            |el, t| el.opacity(1. - (1. - t).powi(3)),
+        ))
     }
+}
+
+/// Resize and place the popup window around its card's measured height.
+fn fit_popup(cx: &mut App) {
+    let w = cx.default_global::<Windows>();
+    let (Some((handle, _)), Some(anchor)) = (w.popup.clone(), w.anchor) else { return };
+    let h = w.card_h.max(40.);
+    let (x, y) = place(anchor, h as f64, cx);
+    cx.default_global::<Windows>().popup_rect = Some([x, y, W as f64, h as f64]);
+    let m = M as f64;
+    let _ = handle.update(cx, |_, window, _| {
+        let full = h as f64 + 2. * m;
+        // Top-left first (at the current height); the resize keeps the top edge.
+        native::place_for_height(window, x - m, y - m, f64::from(window.bounds().size.height));
+        if (f64::from(window.bounds().size.height) - full).abs() > 0.5 {
+            window.resize(size(px(W + 2. * M), px(full as f32)));
+        }
+    });
 }
 
 /// Translucent marks over the looked-up word on screen, like Yomitan's highlight.
@@ -111,6 +157,7 @@ pub fn close_all(cx: &mut App) -> bool {
     let popup = w.popup.take();
     let overlay = w.overlay.take();
     w.popup_rect = None;
+    w.anchor = None;
     let any = popup.is_some() || overlay.is_some();
     for handle in popup.map(|p| p.0).into_iter().chain(overlay.map(|o| o.0)) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -130,51 +177,70 @@ fn display_at(x: f64, y: f64, cx: &App) -> Option<Bounds<Pixels>> {
     cx.displays().into_iter().find(|d| d.bounds().contains(&p)).or_else(|| cx.primary_display()).map(|d| d.bounds())
 }
 
-/// Top-left (global points) for the popup next to `word` (x0, y0, x1, y1):
-/// below it, or above when there is no room, kept on the display.
-fn place(word: [f64; 4], cx: &App) -> (f64, f64) {
-    let (w, h) = (W as f64, H as f64);
+/// Top-left (global points) for a card of height `h` next to `word`
+/// (x0, y0, x1, y1), kept on the display. Horizontal text: below the line,
+/// or above it. Vertical text (manga): beside the column, so the rest of it
+/// stays readable.
+fn place(word: [f64; 4], h: f64, cx: &App) -> (f64, f64) {
+    let w = W as f64;
     let Some(b) = display_at(word[0], word[1], cx) else { return (word[0], word[3] + GAP) };
     let (dx, dy) = (f64::from(b.origin.x), f64::from(b.origin.y));
     let (dw, dh) = (f64::from(b.size.width), f64::from(b.size.height));
-    let x = word[0].clamp(dx + 4., (dx + dw - w - 4.).max(dx));
-    let y = if word[3] + GAP + h <= dy + dh {
+    let clamp_x = |x: f64| x.clamp(dx + 4., (dx + dw - w - 4.).max(dx));
+    let clamp_y = |y: f64| y.clamp(dy + 4., (dy + dh - h - 4.).max(dy));
+    let (ww, wh) = (word[2] - word[0], word[3] - word[1]);
+    if ww > 1. && wh > ww * 1.5 {
+        let x = if word[2] + GAP + w <= dx + dw - 4. {
+            word[2] + GAP
+        } else if word[0] - GAP - w >= dx + 4. {
+            word[0] - GAP - w
+        } else {
+            clamp_x(word[2] + GAP)
+        };
+        return (x, clamp_y(word[1]));
+    }
+    let x = clamp_x(word[0]);
+    let y = if word[3] + GAP + h <= dy + dh - 4. {
         word[3] + GAP
-    } else if word[1] - GAP - h >= dy {
+    } else if word[1] - GAP - h >= dy + 4. {
         word[1] - GAP - h
     } else {
-        (dy + dh - h - 4.).max(dy)
+        clamp_y(word[3] + GAP)
     };
     (x, y)
 }
 
-/// Open a popup at a global top-left. `activate` focuses it (⌥⌘J);
+/// Open a popup next to `anchor` (global points). `activate` focuses it (⌥⌘J);
 /// hover scanning leaves focus with the app being read.
-fn open_popup(origin: (f64, f64), activate: bool, status: Option<String>, cx: &mut App) -> Option<Entity<PopupView>> {
+fn open_popup(anchor: [f64; 4], activate: bool, status: Option<String>, cx: &mut App) -> Option<Entity<PopupView>> {
     if let Some((old, _)) = cx.default_global::<Windows>().popup.take() {
         let _ = old.update(cx, |_, window, _| window.remove_window());
     }
-    let p = point(px(origin.0 as f32), px(origin.1 as f32));
+    let origin = place(anchor, FIRST_H as f64, cx);
+    let m = M as f64;
+    let p = point(px((origin.0 - m) as f32), px((origin.1 - m) as f32));
     let display = cx.displays().into_iter().find(|d| d.bounds().contains(&p)).or_else(|| cx.primary_display());
     let (local, display_id) = match &display {
         Some(d) => (point(p.x - d.bounds().origin.x, p.y - d.bounds().origin.y), Some(d.id())),
         None => (p, None),
     };
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin: local, size: size(px(W), px(H)) })),
+        window_bounds: Some(WindowBounds::Windowed(Bounds { origin: local, size: size(px(W + 2. * M), px(FIRST_H + 2. * M)) })),
         titlebar: None,
         focus: activate,
         show: true,
         kind: WindowKind::PopUp,
         is_movable: true,
         display_id,
-        // Transparent so the view's rounded corners show.
+        // Transparent so the card's rounded corners and shadow show.
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
+    static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let opened = OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut view = None;
     let handle = gpui_kit::open_window(options, cx, |window, cx| {
-        let v = cx.new(|cx| PopupView { focus: cx.focus_handle(), panel: cx.new(|_| LookupPanel::new()), status });
+        let v = cx.new(|cx| PopupView { focus: cx.focus_handle(), panel: cx.new(|_| LookupPanel::new().compact()), status, opened });
         if activate {
             let focus = v.read(cx).focus.clone();
             window.focus(&focus, cx);
@@ -187,7 +253,9 @@ fn open_popup(origin: (f64, f64), activate: bool, status: Option<String>, cx: &m
     let view = view?;
     let w = cx.default_global::<Windows>();
     w.popup = Some((handle, view.clone()));
-    w.popup_rect = Some([origin.0, origin.1, W as f64, H as f64]);
+    w.popup_rect = Some([origin.0, origin.1, W as f64, FIRST_H as f64]);
+    w.anchor = Some(anchor);
+    w.card_h = FIRST_H;
     if activate {
         cx.activate(true);
     }
@@ -231,15 +299,17 @@ pub fn show_highlight(region: (f64, f64, f64, f64), rects: Vec<[f64; 4]>, cx: &m
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
+    // Opened without gpui_kit's root wrapper: that paints the theme
+    // background, and this window must stay see-through.
     let mut view = None;
-    if let Ok(handle) = gpui_kit::open_window(options, cx, |window, cx| {
+    if let Ok(handle) = cx.open_window(options, |window, cx| {
         native::set_click_through(window);
         let v = cx.new(|_| Highlight { rects });
         view = Some(v.clone());
         v
     }) {
         if let Some(view) = view {
-            cx.default_global::<Windows>().overlay = Some((handle.0, view));
+            cx.default_global::<Windows>().overlay = Some((handle.into(), view));
         }
     }
 }
@@ -247,14 +317,14 @@ pub fn show_highlight(region: (f64, f64, f64, f64), rects: Vec<[f64; 4]>, cx: &m
 /// Hover scanning: show this lookup next to `word` (global points), reusing
 /// and moving the popup if one is already up.
 pub fn show_hover(word: [f64; 4], sentence: String, offset: usize, response: LookupResponse, picture: Option<Picture>, cx: &mut App) {
-    let origin = place(word, cx);
     let existing = cx.default_global::<Windows>().popup.clone();
     let view = match existing {
-        Some((handle, view)) if handle.update(cx, |_, window, _| native::move_window(window, origin.0, origin.1)).is_ok() => {
-            cx.default_global::<Windows>().popup_rect = Some([origin.0, origin.1, W as f64, H as f64]);
+        Some((_, view)) => {
+            cx.default_global::<Windows>().anchor = Some(word);
+            fit_popup(cx);
             view
         }
-        _ => match open_popup(origin, false, None, cx) {
+        None => match open_popup(word, false, None, cx) {
             Some(v) => v,
             None => return,
         },
@@ -268,8 +338,7 @@ pub fn show_hover(word: [f64; 4], sentence: String, offset: usize, response: Loo
 
 /// Hover scanning: show a message (e.g. a missing permission) near the cursor.
 pub fn show_message(x: f64, y: f64, message: String, cx: &mut App) {
-    let origin = place([x, y, x, y + 12.], cx);
-    open_popup(origin, false, Some(message), cx);
+    open_popup([x, y, x, y + 12.], false, Some(message), cx);
 }
 
 /// ⌥⌘J: capture around the cursor, recognize, and open a focused popup.
@@ -288,7 +357,7 @@ pub fn screen_lookup(cx: &mut App) {
 
 fn show_lookup(x: f64, y: f64, cx: &mut App) {
     let capture = screen::capture_around(x, y);
-    let Some(view) = open_popup(place([x, y, x, y + 12.], cx), true, Some("识别中…".into()), cx) else { return };
+    let Some(view) = open_popup([x, y, x, y + 12.], true, Some("识别中…".into()), cx) else { return };
     let capture = match capture {
         Ok(c) => c,
         Err(e) => {

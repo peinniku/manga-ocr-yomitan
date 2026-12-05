@@ -2,7 +2,7 @@
 // tap a row to see its sentence, definitions and explanation.
 import { useState } from 'preact/hooks';
 
-import { Explanation, highlightOf } from './card.jsx';
+import { Explanation, Picture, highlightOf } from './card.jsx';
 import { Glossary, Ruby } from './glossary.jsx';
 import { Empty, Icon, Say } from './ui.jsx';
 
@@ -73,6 +73,7 @@ export function Words({ data, query, setQuery }) {
                           <Say title="朗读例句" req={{ s: c.sentence, e: c.expression, r: c.reading }} />
                         </div>
                       )}
+                      <Picture id={c.media_id} />
                       {(c.definitions || []).map((d, i) => (
                         <section class="defs" key={i}>
                           <p class="label">{d.dict}</p>

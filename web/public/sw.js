@@ -39,11 +39,18 @@ self.addEventListener('fetch', (e) => {
     const key = new Request(url.href);
     e.respondWith(
       caches.open(AUDIO).then(async (c) => {
+        // Cached clip right away (offline too), refreshed in the background:
+        // a clip the Mac replaces (a wrong recording) arrives on the next play.
         const hit = await c.match(key);
-        if (hit) return hit;
-        const res = await fetch(e.request);
-        if (res.ok) c.put(key, res.clone());
-        return res;
+        const fresh = fetch(e.request).then((res) => {
+          if (res.ok) c.put(key, res.clone());
+          return res;
+        });
+        if (hit) {
+          e.waitUntil(fresh.catch(() => {}));
+          return hit;
+        }
+        return fresh;
       }),
     );
     return;

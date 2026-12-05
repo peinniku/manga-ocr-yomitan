@@ -197,16 +197,16 @@ pub async fn word(db: &Db, expression: &str, reading: &str) -> Result<Audio> {
     // may still have the word: then the TTS stand-in is not cached.
     let mut unsure = false;
     match jpod101(expression, &reading).await {
-        Ok(Some(bytes)) => return store(db, &key, bytes, "audio/mpeg", "jpod101"),
-        Ok(None) => {}
+        Ok(Some(bytes)) if !is_rejected(db, &bytes)? => return store(db, &key, bytes, "audio/mpeg", "jpod101"),
+        Ok(_) => {}
         Err(e) => {
             unsure = true;
             eprintln!("jpod101 {expression}: {e:#}");
         }
     }
     match lingua_libre(expression).await {
-        Ok(Some(bytes)) => return store(db, &key, bytes, "audio/wav", "lingualibre"),
-        Ok(None) => {}
+        Ok(Some(bytes)) if !is_rejected(db, &bytes)? => return store(db, &key, bytes, "audio/wav", "lingualibre"),
+        Ok(_) => {}
         Err(e) => {
             unsure = true;
             eprintln!("lingua libre {expression}: {e:#}");
@@ -219,6 +219,38 @@ pub async fn word(db: &Db, expression: &str, reading: &str) -> Result<Audio> {
         return Ok(Audio { bytes, mime: mime.into(), source: source.into(), path });
     }
     store(db, &key, bytes, mime, source)
+}
+
+/// Recordings marked wrong (by content hash): never used again.
+const REJECTED: &str = "audio.rejected";
+
+fn rejected_list(db: &Db) -> Result<Vec<String>> {
+    Ok(db.get_setting(REJECTED)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
+fn is_rejected(db: &Db, bytes: &[u8]) -> Result<bool> {
+    let h = hex(&Sha256::digest(bytes));
+    Ok(rejected_list(db)?.contains(&h))
+}
+
+/// The word's recording says something else (嗅ぎ付ける sounding like 鬼畜):
+/// remember it as wrong, drop it, and make the word's clip again (another
+/// recording, or TTS of the card's reading). Returns the new clip.
+pub async fn reject_word(db: &Db, expression: &str, reading: &str) -> Result<Audio> {
+    let key = format!("w|{}|{}", expression.trim(), kana::kata_to_hira(reading.trim()));
+    if let Some(a) = cached(db, &key)? {
+        if a.source == "jpod101" || a.source == "lingualibre" {
+            let mut list = rejected_list(db)?;
+            let h = hex(&Sha256::digest(&a.bytes));
+            if !list.contains(&h) {
+                list.push(h);
+                db.set_setting(REJECTED, Some(&serde_json::to_string(&list)?))?;
+            }
+        }
+        let _ = std::fs::remove_file(&a.path);
+        db.lock().execute("DELETE FROM audio_cache WHERE key=?1", [&key])?;
+    }
+    word(db, expression, reading).await
 }
 
 /// The sentence read aloud, with the card's word in its dictionary reading.

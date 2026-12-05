@@ -21,6 +21,19 @@ pub struct Token {
     /// Dictionary form (原形).
     pub base: String,
     pub pos: String,
+    /// Part-of-speech subcategories (IPADIC 細分類1-3, comma separated), e.g. 固有名詞,人名,姓.
+    #[serde(default)]
+    pub sub: String,
+}
+
+impl Token {
+    /// A person's family or given name (IPADIC 固有名詞,人名).
+    pub fn name_part(&self) -> Option<&'static str> {
+        if self.pos != "名詞" || !self.sub.starts_with("固有名詞,人名") {
+            return None;
+        }
+        Some(if self.sub.ends_with(",姓") { "姓" } else if self.sub.ends_with(",名") { "名" } else { "人名" })
+    }
 }
 
 /// A run of text with an optional hiragana reading (ruby).
@@ -54,7 +67,8 @@ pub fn tokenize(text: &str) -> Vec<Token> {
         let pos = field(0).unwrap_or("").to_string();
         let base = field(6).unwrap_or(&surface).to_string();
         let reading = field(7).map(kata_to_hira);
-        out.push(Token { surface, start, end, reading, base, pos });
+        let sub = (1..4).map(|i| field(i).unwrap_or("")).collect::<Vec<_>>().join(",").trim_end_matches(',').to_string();
+        out.push(Token { surface, start, end, reading, base, pos, sub });
     }
     out
 }
@@ -62,6 +76,21 @@ pub fn tokenize(text: &str) -> Vec<Token> {
 /// Split `text` into ruby segments: kanji-bearing tokens get their reading,
 /// with kana shared at the start / end of the token moved out of the ruby
 /// (食べた → 食[た]べた).
+/// Readings the tokenizer gets wrong in context.
+/// 然 after a noun and before と/たる is the suffix ぜん (少女然とした), not しか.
+fn fix_readings(toks: &mut [Token]) {
+    for i in 1..toks.len() {
+        let next = toks.get(i + 1).map(|t| t.surface.clone()).unwrap_or_default();
+        let t = &mut toks[i];
+        if t.surface == "然"
+            && t.reading.as_deref().map(kata_to_hira).as_deref() == Some("しか")
+            && (next.starts_with('と') || next.starts_with("たる"))
+        {
+            t.reading = Some("ぜん".into());
+        }
+    }
+}
+
 pub fn furigana(text: &str) -> Vec<Ruby> {
     let mut out: Vec<Ruby> = Vec::new();
     let push_plain = |out: &mut Vec<Ruby>, s: &str| {
@@ -79,7 +108,9 @@ pub fn furigana(text: &str) -> Vec<Ruby> {
     // The tokenizer drops whitespace; copy anything it skipped back in, so the
     // segments spell out exactly `text`.
     let mut at = 0;
-    for tok in tokenize(text) {
+    let mut toks = tokenize(text);
+    fix_readings(&mut toks);
+    for tok in toks {
         if let Some(i) = text[at..].find(tok.surface.as_str()) {
             push_plain(&mut out, &text[at..at + i]);
             at += i + tok.surface.len();
@@ -116,15 +147,6 @@ pub fn furigana(text: &str) -> Vec<Ruby> {
     }
     push_plain(&mut out, &text[at..]);
     out
-}
-
-/// Dictionary-form candidates for the token starting at `offset` (fallback for lookup).
-pub fn bases_at(text: &str, offset: usize) -> Vec<(usize, String)> {
-    tokenize(text)
-        .into_iter()
-        .filter(|t| t.start == offset && t.base != t.surface)
-        .map(|t| (t.end - t.start, t.base))
-        .collect()
 }
 
 /// Furigana for a card's sentence: the tokenizer's readings, except for the
@@ -266,6 +288,16 @@ mod tests {
         assert!(segs.contains(&Ruby { t: "嗅".into(), r: Some("か".into()) }) && segs.contains(&Ruby { t: "付".into(), r: Some("つ".into()) }));
         let segs = furigana_for_word("顔には皺があった", "皺", "しわ");
         assert!(segs.contains(&Ruby { t: "皺".into(), r: Some("しわ".into()) }));
+    }
+
+    #[test]
+    fn zen_suffix_reading() {
+        let f = furigana("スポーツ少女然とした矮躯");
+        let zen = f.iter().find(|r| r.t == "然").expect("然 segment");
+        assert_eq!(zen.r.as_deref(), Some("ぜん"));
+        // The conjunction stays しか.
+        let f = furigana("然し、彼は来なかった");
+        assert!(f.iter().all(|r| r.r.as_deref() != Some("ぜん")));
     }
 
     #[test]

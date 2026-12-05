@@ -7,6 +7,7 @@ pub mod kana;
 pub mod lookup;
 pub mod models;
 pub mod ocr;
+pub mod panel;
 pub mod tokenize;
 pub mod vision;
 pub mod anki;

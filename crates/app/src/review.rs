@@ -309,7 +309,7 @@ fn front_segments(card: &Card, hl: Option<(usize, usize)>) -> Vec<picyomi_core::
 }
 
 fn img_view(image: Arc<Image>) -> impl IntoElement {
-    img(image).max_h(px(240.)).max_w_full().rounded_md().object_fit(ObjectFit::Contain)
+    img(image).max_h(px(300.)).max_w_full().rounded_md().object_fit(ObjectFit::Contain)
 }
 
 impl Render for ReviewView {

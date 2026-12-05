@@ -74,7 +74,7 @@ pub fn readings_of(db: &Db, expression: &str) -> Vec<String> {
     let c = db.lock();
     let Ok(mut st) = c.prepare_cached(
         "SELECT DISTINCT t.reading FROM terms t JOIN dictionaries d ON d.id = t.dict_id
-         WHERE d.enabled = 1 AND t.expression = ?1 AND t.reading <> '' ORDER BY t.reading",
+         WHERE d.enabled = 1 AND d.title NOT LIKE 'JMnedict%' AND t.expression = ?1 AND t.reading <> '' ORDER BY t.reading",
     ) else {
         return vec![];
     };

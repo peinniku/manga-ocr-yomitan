@@ -29,6 +29,15 @@ function context() {
       el.playsInline = true;
       el.srcObject = dest.stream;
       out = dest;
+      // Keep samples flowing into the stream between clips: when the graph
+      // goes quiet the stream starves, and the element stutters on whatever
+      // it last had (a buzzing tail after the word). Far below hearing.
+      try {
+        const keep = ctx.createConstantSource();
+        keep.offset.value = 1e-6;
+        keep.connect(dest);
+        keep.start();
+      } catch (_) {}
     } catch (_) {
       el = null;
     }
@@ -46,13 +55,14 @@ export function unlockAudio() {
   } catch (_) {}
 }
 
-/** Pause the stream element a little after the last clip, so the phone's own
+/** Pause the stream element right after the last clip (a short margin for the
+ *  stream's own delay): nothing can play on into silence, and the phone's own
  *  music is only interrupted while we speak. */
 function idleSoon() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
     if (!playing && el && !el.paused) el.pause();
-  }, 2000);
+  }, 250);
 }
 
 // The first tap unlocks audio (iOS), so later auto-play works.

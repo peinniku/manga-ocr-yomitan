@@ -316,22 +316,14 @@ pub fn load_media(db: &Db, id: &str) -> Result<Option<(Vec<u8>, String)>> {
 }
 
 /// Save a cropped region of an image as a small JPEG for a card.
-pub fn save_crop(db: &Db, img: &image::DynamicImage, bbox: [f32; 4], margin: f32) -> Result<String> {
-    use image::GenericImageView;
-    let (w, h) = img.dimensions();
-    let x0 = (bbox[0] - margin).max(0.0) as u32;
-    let y0 = (bbox[1] - margin).max(0.0) as u32;
-    let x1 = ((bbox[2] + margin) as u32).min(w).max(x0 + 1);
-    let y1 = ((bbox[3] + margin) as u32).min(h).max(y0 + 1);
-    let mut crop = img.crop_imm(x0, y0, x1 - x0, y1 - y0);
-    if crop.width() > 720 || crop.height() > 720 {
-        crop = crop.resize(720, 720, image::imageops::FilterType::Triangle);
-    }
-    let mut buf = std::io::Cursor::new(Vec::new());
-    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 82);
-    crop.to_rgb8().write_with_encoder(enc)?;
-    save_media(db, &buf.into_inner(), "image/jpeg")
+/// Save the card picture for a bubble on a page: the panel it sits in (or
+/// the page, when no panel can be found).
+pub fn save_crop(db: &Db, img: &image::DynamicImage, bbox: [f32; 4]) -> Result<String> {
+    save_media(db, &crate::panel::panel_jpeg(img, bbox, PICTURE_SIDE)?, "image/jpeg")
 }
+
+/// Longest side of a saved card picture.
+pub const PICTURE_SIDE: u32 = 1080;
 
 // --- sync --------------------------------------------------------------------
 

@@ -1,0 +1,282 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 660" width="1160" height="660" role="img" aria-label="pic_yomi system architecture diagram">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .title { font-size: 20px; font-weight: 700; fill: #f3f6fa; letter-spacing: -0.01em; }
+      .subtitle { font-size: 12.5px; fill: #8b949e; }
+      .sec-title { font-size: 13.5px; font-weight: 700; fill: #f0f4f8; }
+      .sec-tag { font-size: 11px; font-weight: 600; fill: #8b949e; }
+      .card-title { font-size: 13px; font-weight: 650; fill: #edf2f7; }
+      .card-body { font-size: 11px; fill: #9aa5b4; }
+      .badge-text { font-size: 10.5px; font-weight: 600; }
+      .arrow-label { font-size: 10.5px; font-weight: 600; fill: #c9d1d9; }
+      .arrow-sub { font-size: 9.5px; fill: #8b949e; }
+    </style>
+
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#111622"/>
+    </linearGradient>
+
+    <linearGradient id="srsGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#27325c"/>
+      <stop offset="100%" stop-color="#1d2747"/>
+    </linearGradient>
+
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7c93ff"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7d8998"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#51cf66"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d4a74a"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1159" height="659" rx="16" fill="url(#bgGrad)" stroke="#262c36" stroke-width="1"/>
+
+  <!-- Header -->
+  <text x="32" y="42" class="sans title">pic_yomi System Architecture</text>
+  <text x="32" y="62" class="sans subtitle">Local-first Rust core · Dual OCR (ONNX + Apple Vision) · Shared FSRS-7 (Native &amp; WebAssembly) · Conflict-free Sync</text>
+
+  <!-- Legend pills (top right) -->
+  <g transform="translate(784, 28)">
+    <rect x="0" y="0" width="96" height="24" rx="12" fill="#182032" stroke="#364878"/>
+    <circle cx="14" cy="12" r="3.5" fill="#7c93ff"/>
+    <text x="24" y="16" class="sans badge-text" fill="#b8c6ff">Shared SRS</text>
+
+    <rect x="106" y="0" width="112" height="24" rx="12" fill="#16241c" stroke="#2c5439"/>
+    <circle cx="120" cy="12" r="3.5" fill="#51cf66"/>
+    <text x="130" y="16" class="sans badge-text" fill="#9ae6b4">Sync / Offline</text>
+
+    <rect x="228" y="0" width="116" height="24" rx="12" fill="#241e14" stroke="#5c4620"/>
+    <circle cx="242" cy="12" r="3.5" fill="#fab005"/>
+    <text x="252" y="16" class="sans badge-text" fill="#ffe082">External Opt.</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- LEFT COLUMN: ENTRYPOINTS & EXTERNAL OPTIONAL SERVICES                 -->
+  <!-- ===================================================================== -->
+
+  <!-- Browser Extension -->
+  <g transform="translate(32, 92)">
+    <rect x="0" y="0" width="234" height="174" rx="12" fill="#141923" stroke="#2d3544" stroke-width="1.2"/>
+    <rect x="14" y="14" width="78" height="20" rx="6" fill="#1f2736" stroke="#364154"/>
+    <text x="53" y="27.5" text-anchor="middle" class="mono badge-text" fill="#a8b5c8">extension/</text>
+    <text x="14" y="56" class="sans sec-title">Browser Extension</text>
+    <text x="14" y="75" class="sans card-body">Chrome · Zen · Firefox (MV3)</text>
+
+    <line x1="14" y1="88" x2="220" y2="88" stroke="#232a36"/>
+    <text x="14" y="108" class="sans card-body">• Shift-hover web text &amp; images</text>
+    <text x="14" y="126" class="sans card-body">• Per-char invisible OCR overlay</text>
+    <text x="14" y="144" class="sans card-body">• Closed Shadow DOM popup</text>
+    <text x="14" y="161" class="sans card-body">• X orig-res &amp; Pixiv Referer fetch</text>
+  </g>
+
+  <!-- Global Screen Capture -->
+  <g transform="translate(32, 290)">
+    <rect x="0" y="0" width="234" height="140" rx="12" fill="#141923" stroke="#2d3544" stroke-width="1.2"/>
+    <rect x="14" y="14" width="108" height="20" rx="6" fill="#1f2736" stroke="#364154"/>
+    <text x="68" y="27.5" text-anchor="middle" class="mono badge-text" fill="#a8b5c8">Any macOS App</text>
+    <text x="14" y="56" class="sans sec-title">Global Screen Lookup</text>
+
+    <line x1="14" y1="69" x2="220" y2="69" stroke="#232a36"/>
+    <text x="14" y="89" class="sans card-body">• Hold Shift to scan &amp; highlight</text>
+    <text x="14" y="108" class="sans card-body">• Option+Cmd+J lookup window</text>
+    <text x="14" y="126" class="sans card-body">• Single capture → in-RAM hit-test</text>
+  </g>
+
+  <!-- Optional External Services -->
+  <g transform="translate(32, 454)">
+    <rect x="0" y="0" width="234" height="172" rx="12" fill="#191612" stroke="#4d3d22" stroke-width="1.2" stroke-dasharray="5 3"/>
+    <rect x="14" y="14" width="122" height="20" rx="6" fill="#292114" stroke="#5c4620"/>
+    <text x="75" y="27.5" text-anchor="middle" class="sans badge-text" fill="#ffd479">Optional External</text>
+    <text x="14" y="56" class="sans sec-title">LLM &amp; Audio Sources</text>
+
+    <line x1="14" y1="69" x2="220" y2="69" stroke="#2f2618"/>
+    <text x="14" y="89" class="sans card-body">• OpenAI-compatible / Gemini</text>
+    <text x="22" y="104" class="sans arrow-sub">Chinese context &amp; reading choice</text>
+    <text x="14" y="124" class="sans card-body">• JapanesePod101 · Lingua Libre</text>
+    <text x="22" y="139" class="sans arrow-sub">Native speaker word recordings</text>
+    <text x="14" y="158" class="sans card-body">• Azure Neural TTS (or macOS say)</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- CENTER COLUMN: MAC DESKTOP APP (pic_yomi.app)                         -->
+  <!-- ===================================================================== -->
+  <g transform="translate(326, 92)">
+    <rect x="0" y="0" width="442" height="534" rx="14" fill="#121722" stroke="#354156" stroke-width="1.5"/>
+
+    <!-- Container header -->
+    <text x="18" y="30" class="sans sec-title" font-size="14.5">Mac Desktop App — pic_yomi.app</text>
+    <rect x="338" y="13" width="86" height="22" rx="6" fill="#1d2535" stroke="#384560"/>
+    <text x="381" y="27.5" text-anchor="middle" class="mono badge-text" fill="#9fb2d4">Rust + GPUI</text>
+
+    <!-- GPUI UI Bar -->
+    <g transform="translate(16, 46)">
+      <rect x="0" y="0" width="410" height="60" rx="10" fill="#19202e" stroke="#2e384b"/>
+      <text x="14" y="23" class="sans card-title">Desktop UI &amp; Overlays</text>
+      <text x="396" y="23" text-anchor="end" class="mono sec-tag">crates/app</text>
+      <text x="14" y="44" class="sans card-body">Review · Word List · Lookup · Settings · Click-through Word Highlight</text>
+    </g>
+
+    <!-- Core Engine Group -->
+    <g transform="translate(16, 118)">
+      <rect x="0" y="0" width="410" height="248" rx="10" fill="#151b27" stroke="#293244"/>
+      <text x="14" y="24" class="sans card-title">Core Engine</text>
+      <text x="396" y="24" text-anchor="end" class="mono sec-tag">crates/core · picyomi-cli</text>
+
+      <!-- 2x2 grid inside Core Engine -->
+      <!-- 1. Dual OCR -->
+      <g transform="translate(12, 36)">
+        <rect x="0" y="0" width="187" height="96" rx="8" fill="#1b2232" stroke="#303b52"/>
+        <text x="11" y="21" class="sans card-title" font-size="12">Dual OCR &amp; Panel Crop</text>
+        <text x="11" y="40" class="sans card-body">• RT-DETR + charspot-small</text>
+        <text x="18" y="54" class="sans arrow-sub">(ONNX CPU · vertical manga)</text>
+        <text x="11" y="71" class="sans card-body">• Apple Vision (horizontal)</text>
+        <text x="11" y="86" class="sans card-body">• Frame-line koma cropper</text>
+      </g>
+
+      <!-- 2. Dictionary & Lookup -->
+      <g transform="translate(211, 36)">
+        <rect x="0" y="0" width="187" height="96" rx="8" fill="#1b2232" stroke="#303b52"/>
+        <text x="11" y="21" class="sans card-title" font-size="12">Dictionary &amp; Lookup</text>
+        <text x="11" y="40" class="sans card-body">• Yomitan .zip importer</text>
+        <text x="11" y="56" class="sans card-body">• Rule-based deinflector</text>
+        <text x="11" y="72" class="sans card-body">• lindera (IPADIC) furigana</text>
+        <text x="11" y="86" class="sans arrow-sub">Cursor-tolerant &amp; name match</text>
+      </g>
+
+      <!-- 3. Enrichment & Audio -->
+      <g transform="translate(12, 142)">
+        <rect x="0" y="0" width="187" height="94" rx="8" fill="#1b2232" stroke="#303b52"/>
+        <text x="11" y="21" class="sans card-title" font-size="12">Enrichment &amp; Audio</text>
+        <text x="11" y="40" class="sans card-body">• Async LLM backfill</text>
+        <text x="11" y="56" class="sans card-body">• Homograph reading choice</text>
+        <text x="11" y="72" class="sans card-body">• SSML &lt;sub&gt; forced reading</text>
+        <text x="11" y="86" class="sans arrow-sub">Cached clips &amp; hash blocklist</text>
+      </g>
+
+      <!-- 4. Local API & Cloud Client -->
+      <g transform="translate(211, 142)">
+        <rect x="0" y="0" width="187" height="94" rx="8" fill="#1b2232" stroke="#303b52"/>
+        <text x="11" y="21" class="sans card-title" font-size="12">API &amp; Sync Client</text>
+        <text x="11" y="40" class="sans card-body">• Axum 127.0.0.1:7331</text>
+        <text x="11" y="56" class="sans card-body">• Pairing token auth</text>
+        <text x="11" y="72" class="sans card-body">• Serves /app PWA bundle</text>
+        <text x="11" y="86" class="sans arrow-sub">30s bg sync + media upload</text>
+      </g>
+    </g>
+
+    <!-- Local Storage -->
+    <g transform="translate(16, 378)">
+      <rect x="0" y="0" width="410" height="66" rx="10" fill="#19202e" stroke="#2e384b"/>
+      <text x="14" y="23" class="sans card-title">Local Storage</text>
+      <text x="396" y="23" text-anchor="end" class="mono sec-tag">~/Library/Application Support/pic_yomi</text>
+      <text x="14" y="43" class="sans card-body">SQLite (WAL): dicts, cards, append-only review_logs, seq cursor</text>
+      <text x="14" y="57" class="sans arrow-sub">On-disk caches: media/ (panel JPEGs) · audio/ (clips) · models/ (ONNX)</text>
+    </g>
+
+    <!-- Shared FSRS-7 Scheduler (highlighted) -->
+    <g transform="translate(16, 456)">
+      <rect x="0" y="0" width="410" height="62" rx="10" fill="url(#srsGrad)" stroke="#5c7cfa" stroke-width="1.3"/>
+      <text x="14" y="24" class="sans card-title" fill="#ffffff">Shared FSRS-7 Scheduler</text>
+      <text x="396" y="24" text-anchor="end" class="mono badge-text" fill="#b8c6ff">crates/srs</text>
+      <text x="14" y="46" class="sans card-body" fill="#d0dbff">Event-sourced replay of review_logs → compiled to native rlib &amp; srs.wasm</text>
+    </g>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT COLUMN: SYNC LAYER & MOBILE PWA                                 -->
+  <!-- ===================================================================== -->
+
+  <!-- Sync Transport / Hub -->
+  <g transform="translate(864, 92)">
+    <rect x="0" y="0" width="264" height="236" rx="14" fill="#121d17" stroke="#2d5a3e" stroke-width="1.3"/>
+    <text x="16" y="28" class="sans sec-title" fill="#e6ffed">Sync Transport (Choice of 2)</text>
+
+    <!-- Option A: Cloudflare -->
+    <g transform="translate(14, 42)">
+      <rect x="0" y="0" width="236" height="108" rx="9" fill="#18271f" stroke="#366c4a"/>
+      <text x="12" y="22" class="sans card-title">Cloudflare Sync Hub</text>
+      <rect x="176" y="8" width="50" height="18" rx="5" fill="#234731"/>
+      <text x="201" y="20.5" text-anchor="middle" class="mono badge-text" fill="#9ae6b4">cloud/</text>
+      <text x="12" y="42" class="sans card-body">• Worker + D1 (free tier, no R2)</text>
+      <text x="12" y="58" class="sans card-body">• Identical /api/sync protocol</text>
+      <text x="12" y="74" class="sans card-body">• Stores media &amp; audio in D1</text>
+      <text x="12" y="90" class="sans card-body">• Hosts /app/* · works Mac-off</text>
+    </g>
+
+    <!-- Option B: Tailscale -->
+    <g transform="translate(14, 160)">
+      <rect x="0" y="0" width="236" height="62" rx="9" fill="#16211c" stroke="#2b4a38" stroke-dasharray="4 3"/>
+      <text x="12" y="21" class="sans card-title">Or: Tailscale Direct</text>
+      <text x="12" y="39" class="mono arrow-sub" fill="#9ae6b4">tailscale serve --bg 7331</text>
+      <text x="12" y="53" class="sans arrow-sub">HTTPS over private tailnet (zero cloud)</text>
+    </g>
+  </g>
+
+  <!-- Mobile Offline PWA -->
+  <g transform="translate(864, 384)">
+    <rect x="0" y="0" width="264" height="242" rx="14" fill="#141923" stroke="#38496b" stroke-width="1.4"/>
+    <rect x="16" y="14" width="56" height="20" rx="6" fill="#1e273a" stroke="#3b4d70"/>
+    <text x="44" y="27.5" text-anchor="middle" class="mono badge-text" fill="#b8c6ff">web/</text>
+    <text x="82" y="28.5" class="sans sec-title">Mobile Offline PWA</text>
+    <text x="16" y="49" class="sans card-body">Preact · Installable Home-Screen App</text>
+
+    <line x1="16" y1="62" x2="248" y2="62" stroke="#252e40"/>
+
+    <text x="16" y="83" class="sans card-body">• IndexedDB: cards, logs, outbox</text>
+    <text x="16" y="102" class="sans card-body">• Service Worker offline cache</text>
+    <text x="16" y="121" class="sans card-body">• Prefetches today's audio &amp; crops</text>
+    <text x="16" y="140" class="sans card-body">• QR code pairing (#pair=token)</text>
+
+    <!-- Embedded WASM box -->
+    <g transform="translate(14, 160)">
+      <rect x="0" y="0" width="236" height="66" rx="9" fill="url(#srsGrad)" stroke="#5c7cfa" stroke-width="1.2"/>
+      <text x="12" y="22" class="sans card-title" fill="#ffffff">srs.wasm (WebAssembly)</text>
+      <text x="12" y="40" class="sans card-body" fill="#d0dbff">Exact same FSRS-7 Rust crate</text>
+      <text x="12" y="55" class="sans arrow-sub" fill="#b8c6ff">Offline queue &amp; interval previews</text>
+    </g>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- ARROWS & CONNECTIONS                                                  -->
+  <!-- ===================================================================== -->
+
+  <!-- Extension <-> Mac Core (API) -->
+  <path d="M 266 179 L 326 179" fill="none" stroke="#7d8998" stroke-width="1.6" marker-start="url(#arrMuted)" marker-end="url(#arrMuted)"/>
+  <text x="296" y="160" text-anchor="middle" class="mono arrow-sub">HTTP</text>
+  <text x="296" y="171" text-anchor="middle" class="mono arrow-sub">:7331</text>
+
+  <!-- Global Screen Lookup -> Mac App -->
+  <path d="M 266 360 L 326 360" fill="none" stroke="#7d8998" stroke-width="1.6" marker-end="url(#arrMuted)"/>
+  <text x="296" y="349" text-anchor="middle" class="sans arrow-sub">Screen</text>
+  <text x="296" y="375" text-anchor="middle" class="sans arrow-sub">OCR</text>
+
+  <!-- External Services <-> Mac Core -->
+  <path d="M 266 534 L 326 534" fill="none" stroke="#b58d3d" stroke-width="1.5" stroke-dasharray="4 3" marker-start="url(#arrAmber)" marker-end="url(#arrAmber)"/>
+  <text x="296" y="523" text-anchor="middle" class="sans arrow-sub" fill="#d4a74a">HTTPS</text>
+
+  <!-- Mac <-> Sync Hub (generous 96px gap!) -->
+  <path d="M 768 208 L 864 208" fill="none" stroke="#51cf66" stroke-width="1.8" marker-start="url(#arrGreen)" marker-end="url(#arrGreen)"/>
+  <text x="816" y="186" text-anchor="middle" class="mono arrow-label" fill="#9ae6b4">/api/sync</text>
+  <text x="816" y="199" text-anchor="middle" class="sans arrow-sub">LWW + union</text>
+  <text x="816" y="225" text-anchor="middle" class="sans arrow-sub">+ media / audio</text>
+
+  <!-- Sync Hub <-> Mobile PWA -->
+  <path d="M 996 328 L 996 384" fill="none" stroke="#51cf66" stroke-width="1.8" marker-start="url(#arrGreen)" marker-end="url(#arrGreen)"/>
+  <text x="1008" y="352" class="sans arrow-label" fill="#9ae6b4">HTTPS Sync</text>
+  <text x="1008" y="366" class="sans arrow-sub">Cards, logs, assets</text>
+
+  <!-- Shared crates/srs -> srs.wasm compile arrow (direct bridge between both blue FSRS boxes) -->
+  <path d="M 752 579 L 878 579" fill="none" stroke="#7c93ff" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arrBlue)"/>
+  <text x="816" y="564" text-anchor="middle" class="mono arrow-sub" fill="#b8c6ff">wasm32</text>
+  <text x="816" y="594" text-anchor="middle" class="sans arrow-sub" fill="#b8c6ff">same crate</text>
+</svg>

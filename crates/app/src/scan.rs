@@ -196,7 +196,7 @@ fn show_word(s: &mut Scanner, sc: &Scanned, x: f64, y: f64, cx: &mut App) {
         return; // keep showing the last word, like Yomitan
     }
     let scale = f64::from(cap.scale);
-    let rects: Vec<[f64; 4]> = screen::word_rects(block, offset, response.result.match_length)
+    let rects: Vec<[f64; 4]> = screen::word_rects(block, offset - sentence_offset + response.result.match_start, response.result.match_length)
         .into_iter()
         .map(|r| [f64::from(r[0]) / scale, f64::from(r[1]) / scale, f64::from(r[2]) / scale, f64::from(r[3]) / scale])
         .collect();

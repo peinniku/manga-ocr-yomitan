@@ -6,6 +6,28 @@ const api = typeof browser !== 'undefined' ? browser : chrome;
 
 let token = null;
 
+// Image hosts that refuse a download unless it says it comes from their site
+// (pixiv answers 403 otherwise). Only this extension's own requests
+// (tabIds -1) are changed; pages you browse are not touched.
+const REFERERS = [{ domains: ['pximg.net'], referer: 'https://www.pixiv.net/' }];
+
+async function setReferers() {
+  const dnr = api.declarativeNetRequest;
+  if (!dnr?.updateSessionRules) return;
+  const rules = REFERERS.map((r, i) => ({
+    id: 100 + i,
+    priority: 1,
+    action: { type: 'modifyHeaders', requestHeaders: [{ header: 'Referer', operation: 'set', value: r.referer }] },
+    condition: { requestDomains: r.domains, tabIds: [-1], resourceTypes: ['xmlhttprequest', 'other'] },
+  }));
+  try {
+    await dnr.updateSessionRules({ removeRuleIds: rules.map((r) => r.id), addRules: rules });
+  } catch (e) {
+    console.warn('pic_yomi: referer rules', e);
+  }
+}
+const referersReady = setReferers();
+
 async function loadToken() {
   if (token) return token;
   const stored = await api.storage.local.get('token');
@@ -68,14 +90,17 @@ function toBase64(buf) {
 }
 
 async function fetchImage(src) {
+  await referersReady;
+  let lastStatus = 0;
   const preferred = preferOriginal(src);
   for (const url of preferred === src ? [src] : [preferred, src]) {
     try {
       const r = await fetch(url, { credentials: 'include' });
       if (r.ok) return { key: url, data: toBase64(await r.arrayBuffer()) };
+      lastStatus = r.status;
     } catch (_) {}
   }
-  throw new Error('无法下载图片');
+  throw new Error(lastStatus ? `无法下载图片（${lastStatus}）` : '无法下载图片');
 }
 
 /** Pronunciation clip as base64 (message passing is JSON in Chrome). */

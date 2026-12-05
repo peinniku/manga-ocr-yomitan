@@ -55,25 +55,25 @@ fn ns_window(window: &Window) -> Option<*mut AnyObject> {
     (!win.is_null()).then_some(win)
 }
 
-/// Let clicks pass through the window to whatever is below it.
+/// Let clicks pass through the window to whatever is below it, and draw no
+/// window shadow (an invisible overlay must leave no outline).
 pub fn set_click_through(window: &Window) {
     if let Some(w) = ns_window(window) {
         unsafe {
             let _: () = msg_send![w, setIgnoresMouseEvents: true];
+            let _: () = msg_send![w, setHasShadow: false];
         }
     }
 }
 
-/// Move a window so its top-left corner is at `(x, y)` in global points
-/// (origin at the top-left of the main display, like CoreGraphics).
-pub fn move_window(window: &Window, x: f64, y: f64) {
-    let Some(w) = ns_window(window) else { return };
+/// Move a window of height `h` so its top-left corner is at `(x, y)` in
+/// global points (`Window::resize` afterwards keeps the top edge).
+pub fn place_for_height(window: &Window, x: f64, y: f64, h: f64) {
+    let Some(win) = ns_window(window) else { return };
     let main_h = core_graphics::display::CGDisplay::main().bounds().size.height;
-    let h = f64::from(window.bounds().size.height);
-    // Cocoa screen coordinates start at the bottom-left of the main display.
     let origin = CGPoint { x, y: main_h - y - h };
     unsafe {
-        let _: () = msg_send![w, setFrameOrigin: origin];
+        let _: () = msg_send![win, setFrameOrigin: origin];
     }
 }
 

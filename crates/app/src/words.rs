@@ -17,6 +17,8 @@ pub struct WordsView {
     search: Entity<InputState>,
     cards: Vec<CardWithSchedule>,
     expanded: Option<String>,
+    /// The expanded card's picture: (card id, image).
+    picture: Option<(String, std::sync::Arc<Image>)>,
     /// Card whose 「删除」 was clicked once; a second click deletes.
     confirm_delete: Option<String>,
     loaded: bool,
@@ -31,7 +33,7 @@ impl WordsView {
                 cx.notify();
             }
         });
-        let mut this = Self { search, cards: vec![], expanded: None, confirm_delete: None, loaded: false, _subs: vec![sub] };
+        let mut this = Self { search, cards: vec![], expanded: None, picture: None, confirm_delete: None, loaded: false, _subs: vec![sub] };
         this.reload(cx);
         this
     }
@@ -48,6 +50,28 @@ impl WordsView {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Load the picture of the card just expanded.
+    fn load_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.expanded.clone() else { return };
+        if self.picture.as_ref().is_some_and(|(p, _)| *p == id) {
+            return;
+        }
+        let Some(media) = self.cards.iter().find(|c| c.card.id == id).and_then(|c| c.card.media_id.clone()) else { return };
+        let service = svc(cx);
+        cx.spawn(async move |this, cx| {
+            let bytes = cx.background_spawn(async move { picyomi_core::cards::load_media(&service.db, &media) }).await;
+            if let Ok(Some((bytes, _))) = bytes {
+                let img = std::sync::Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes));
+                this.update(cx, |this, cx| {
+                    this.picture = Some((id, img));
+                    cx.notify();
+                })
+                .ok();
+            }
         })
         .detach();
     }
@@ -91,6 +115,9 @@ impl WordsView {
                     .child(div().pl_1().child(crate::sound::button(SharedString::from(format!("say-s-{id}")), "朗读例句", move |cx| crate::sound::play_sentence(&s, &ex, &rd, cx)))),
             );
         }
+        if let Some((_, image)) = self.picture.as_ref().filter(|(p, _)| *p == id) {
+            detail = detail.child(img(image.clone()).max_h(px(300.)).max_w_full().rounded_md().object_fit(ObjectFit::Contain));
+        }
         for d in &c.card.definitions {
             detail = detail.child(
                 v_flex()
@@ -115,6 +142,7 @@ impl WordsView {
                 .when(confirming, |d| {
                     d.child(Button::new(SharedString::from(format!("cancel-{id}"))).xsmall().ghost().label("取消").on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_delete = None;
+                        this.load_picture(cx);
                         cx.notify();
                     })))
                 })
