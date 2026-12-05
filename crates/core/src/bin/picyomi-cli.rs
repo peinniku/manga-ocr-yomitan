@@ -56,13 +56,13 @@ fn main() -> Result<()> {
             let Some(text) = args.get(1) else { usage() };
             let offset: usize = args.get(2).map(|v| v.parse()).transpose()?.unwrap_or(0);
             let t = Instant::now();
-            let r = lookup::lookup(&db, text, offset, &[])?;
+            let r = lookup::lookup_at_cursor(&db, text, offset)?;
             let dt = t.elapsed();
             for e in &r.entries {
                 let freq: Vec<_> = e.frequencies.iter().filter_map(|f| f.display.clone()).collect();
                 println!("{} → {}【{}】 {} {:?} freq={}", e.source, e.expression, e.reading, e.dict, e.reasons, freq.join(","));
             }
-            println!("({} entries in {:.1} ms)", r.entries.len(), dt.as_secs_f64() * 1000.0);
+            println!("(match {}+{}, {} entries in {:.1} ms)", r.match_start, r.match_length, r.entries.len(), dt.as_secs_f64() * 1000.0);
         }
         "serve" => {
             let port: u16 = args.get(1).map(|v| v.parse()).transpose()?.unwrap_or(picyomi_core::server::DEFAULT_PORT);
@@ -125,6 +125,36 @@ fn main() -> Result<()> {
                 }
             }
         }
+        "set-picture" => {
+            // set-picture <word> <image>: replace a card's picture
+            let (Some(e), Some(path)) = (args.get(1), args.get(2)) else { usage() };
+            let svc = picyomi_core::service::Service::open()?;
+            let id: String = svc.db.lock().query_row(
+                "SELECT id FROM cards WHERE deleted=0 AND json_extract(data,'$.expression')=?1",
+                [e],
+                |r| r.get(0),
+            )?;
+            let mut card = picyomi_core::cards::get_card(&svc.db, &id)?.context("card")?;
+            card.media_id = Some(picyomi_core::cards::save_media(&svc.db, &std::fs::read(path)?, "image/jpeg")?);
+            svc.update_card(card)?;
+            println!("{e}: picture replaced");
+        }
+        "panels" => {
+            // panels <image> <out_dir>: the card picture each text block would get
+            let (Some(path), Some(out)) = (args.get(1), args.get(2)) else { usage() };
+            std::fs::create_dir_all(out)?;
+            let engine = ocr::OcrEngine::load()?;
+            let img = ocr::decode(&std::fs::read(path)?)?;
+            let page = engine.read_page(&img)?;
+            for (i, b) in page.blocks.iter().enumerate() {
+                let bubble = b.bubble.unwrap_or(b.bbox);
+                let rect = picyomi_core::panel::find_panel(&img, bubble);
+                let jpeg = picyomi_core::panel::panel_jpeg(&img, bubble, picyomi_core::cards::PICTURE_SIDE)?;
+                let file = format!("{out}/{i:02}.jpg");
+                std::fs::write(&file, jpeg)?;
+                println!("{file}\t{:?}\t{}\tbubble {:?}", rect, b.text.chars().take(20).collect::<String>(), bubble.map(|v| v as i32));
+            }
+        }
         "audio" => {
             // audio <word> <reading> [sentence] [out]
             let e = args.get(1).context("usage: audio <word> <reading> [sentence] [out]")?;
@@ -142,6 +172,14 @@ fn main() -> Result<()> {
             if let Some(out) = args.get(4) {
                 std::fs::write(out, &a.bytes)?;
             }
+        }
+        "audio-reject" => {
+            // audio-reject <word> <reading>: the word's recording is wrong; use another source
+            let (Some(e), Some(r)) = (args.get(1), args.get(2)) else { usage() };
+            let rt = tokio::runtime::Runtime::new()?;
+            let a = rt.block_on(picyomi_core::audio::reject_word(&db, e, r))?;
+            picyomi_core::cloud::reupload_word(&db, e, r)?;
+            println!("{} · {} bytes · {}", a.source, a.bytes.len(), a.path.display());
         }
         "set-reading" => {
             // set-reading <expression> <new reading>: fix a card saved with the wrong reading

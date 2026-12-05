@@ -13,6 +13,8 @@ use picyomi_core::explain::{ExplainRequest, LlmConfig};
 use picyomi_core::service::{AddCardRequest, LookupResponse};
 use picyomi_core::tokenize::Ruby;
 
+use gpui_kit::component::scroll::ScrollableElement as _;
+
 use crate::glossary;
 use crate::state::{rt, svc};
 
@@ -46,6 +48,8 @@ pub struct LookupPanel {
     llm_ready: bool,
     /// Show the source sentence at the top (off where the page already shows it).
     show_sentence: bool,
+    /// Popup layout: as small as the content, word first, no sentence.
+    compact: bool,
 }
 
 impl LookupPanel {
@@ -63,7 +67,15 @@ impl LookupPanel {
             generation: 0,
             llm_ready: false,
             show_sentence: true,
+            compact: false,
         }
+    }
+
+    /// The floating popup's layout (see `render_compact`).
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self.show_sentence = false;
+        self
     }
 
     pub fn without_sentence(mut self) -> Self {
@@ -277,23 +289,11 @@ impl LookupPanel {
     }
 }
 
-/// Crop the picture region to a small JPEG, base64-encoded.
+/// The card picture: the bubble's manga panel (or the page) as a JPEG, base64-encoded.
 fn encode_crop(p: &Picture) -> anyhow::Result<String> {
     use base64_engine::encode;
-    let (w, h) = (p.image.width() as f32, p.image.height() as f32);
-    let m = 12.0;
-    let x0 = (p.bbox[0] - m).max(0.0) as u32;
-    let y0 = (p.bbox[1] - m).max(0.0) as u32;
-    let x1 = ((p.bbox[2] + m).min(w) as u32).max(x0 + 1);
-    let y1 = ((p.bbox[3] + m).min(h) as u32).max(y0 + 1);
-    let mut crop = p.image.crop_imm(x0, y0, x1 - x0, y1 - y0);
-    if crop.width() > 720 || crop.height() > 720 {
-        crop = crop.resize(720, 720, image::imageops::FilterType::Triangle);
-    }
-    let mut buf = std::io::Cursor::new(Vec::new());
-    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 82);
-    crop.to_rgb8().write_with_encoder(enc)?;
-    Ok(encode(&buf.into_inner()))
+    let jpeg = picyomi_core::panel::panel_jpeg(&p.image, p.bbox, picyomi_core::cards::PICTURE_SIDE)?;
+    Ok(encode(&jpeg))
 }
 
 /// Minimal standard base64 (avoids another dependency in the app crate).
@@ -496,8 +496,149 @@ pub fn explanation_view(e: &Explanation, cx: &App) -> Div {
         }))
 }
 
+impl LookupPanel {
+    /// The popup over other apps: as tall as its content (the window follows),
+    /// the word first, then a single row of alternatives, the definition, and
+    /// the actions. The sentence is on screen already, so it is not repeated.
+    fn render_compact(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let muted = theme.muted_foreground;
+        let Some(r) = self.response.as_ref().filter(|r| !r.result.entries.is_empty()) else {
+            let msg = self.status.clone().unwrap_or_else(|| if self.busy { "查词中…".into() } else { String::new() });
+            return div().text_sm().text_color(muted).child(msg).into_any_element();
+        };
+        let entries = &r.result.entries;
+        let sel = self.selected.min(entries.len() - 1);
+        let e = &entries[sel];
+        let saved = r.saved.get(sel).cloned().flatten().is_some();
+        let freq: Vec<String> = e.frequencies.iter().filter_map(|f| f.display.clone()).collect();
+
+        let head = h_flex()
+            .flex_none()
+            .gap_2()
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_x_2()
+                    .items_baseline()
+                    .child(div().text_2xl().font_weight(FontWeight::BOLD).line_height(relative(1.2)).child(e.expression.clone()))
+                    .when(e.reading != e.expression, |d| d.child(div().text_color(muted).child(e.reading.clone())))
+                    .child({
+                        let (ex, rd) = (e.expression.clone(), e.reading.clone());
+                        crate::sound::button("say-word", "发音", move |cx| crate::sound::play_word(&ex, &rd, cx))
+                    }),
+            )
+            .child(
+                Button::new("add-card")
+                    .flex_none()
+                    .xsmall()
+                    .rounded(px(999.))
+                    .icon(if saved { IconName::Check } else { IconName::Plus })
+                    .label(if saved { "已在词单" } else { "加入词单" })
+                    .when(!saved, |b| b.primary())
+                    .when(saved, |b| b.ghost())
+                    .disabled(saved || self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.add_selected(cx))),
+            );
+
+        let meta = (!freq.is_empty() || !e.reasons.is_empty()).then(|| {
+            h_flex()
+                .flex_none()
+                .flex_wrap()
+                .gap_1p5()
+                .text_xs()
+                .text_color(muted)
+                .children(freq.iter().map(|f| div().px_2().rounded_full().bg(theme.secondary).child(format!("频率 {f}"))))
+                .when(!e.reasons.is_empty(), |d| d.child(e.reasons.join(" ← ")))
+        });
+
+        // Other words over the cursor: one row of small pills.
+        let tabs = (entries.len() > 1).then(|| {
+            h_flex().flex_none().flex_wrap().gap_1().children(entries.iter().enumerate().take(8).map(|(i, x)| {
+                let label = if x.reading == x.expression { x.expression.clone() } else { format!("{}【{}】", x.expression, x.reading) };
+                let on = i == sel;
+                div()
+                    .id(("entry", i))
+                    .px_2()
+                    .py(px(1.))
+                    .rounded_full()
+                    .text_xs()
+                    .cursor_pointer()
+                    .bg(if on { theme.primary.opacity(0.14) } else { theme.secondary })
+                    .text_color(if on { theme.primary } else { muted })
+                    .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(!on, |d| d.hover(|d| d.text_color(theme.foreground)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(i, cx)))
+                    .child(label)
+            }))
+        });
+
+        let zh: Option<AnyElement> = match &self.zh {
+            ZhState::Off => None,
+            ZhState::Loading => Some(div().text_sm().text_color(muted).child("中文解释生成中…").into_any_element()),
+            ZhState::Done(x) => Some(explanation_view(x, cx).into_any_element()),
+            ZhState::Failed(err) => Some(div().text_xs().text_color(theme.danger).child(format!("中文解释失败：{err}")).into_any_element()),
+        }
+        .map(|body| v_flex().gap_1().p_3().rounded_lg().bg(theme.secondary).child(body).into_any_element());
+
+        let body = div()
+            .id(("entry-body", e.id as usize))
+            .flex_initial()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .child(
+                v_flex()
+                    .gap_3()
+                    .pr_2()
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(div().text_xs().text_color(muted).child(e.dict.clone()))
+                            .child(glossary::view(&e.glossary, None, cx)),
+                    )
+                    .children(zh),
+            );
+
+        let sentence = self.sentence.clone();
+        let target = (e.expression.clone(), e.reading.clone());
+        let actions = h_flex()
+            .flex_none()
+            .gap_1()
+            .items_center()
+            .when(self.llm_ready && matches!(self.zh, ZhState::Off), |d| {
+                d.child(
+                    Button::new("ask-zh").xsmall().ghost().rounded(px(999.)).label("中文解释").on_click(cx.listener(|this, _, _, cx| {
+                        this.fetch_explanation(cx);
+                        cx.notify();
+                    })),
+                )
+            })
+            .when(!sentence.trim().is_empty() && sentence.trim() != target.0, |d| {
+                d.child(crate::sound::button("say-sentence", "朗读整句", move |cx| crate::sound::play_sentence(&sentence, &target.0, &target.1, cx)))
+            });
+
+        v_flex()
+            .w_full()
+            .min_h_0()
+            .gap_2()
+            .child(head)
+            .children(meta)
+            .children(tabs)
+            .child(body)
+            .child(actions)
+            .when_some(self.status.clone(), |d, s| d.child(div().flex_none().text_xs().text_color(muted).child(s)))
+            .into_any_element()
+    }
+}
+
 impl Render for LookupPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.compact {
+            return self.render_compact(cx);
+        }
         let theme = cx.theme().clone();
         let mut root = v_flex().size_full().min_h_0().gap_3();
 
@@ -509,7 +650,7 @@ impl Render for LookupPanel {
                     .flex_none()
                     .gap_1()
                     .items_start()
-                    .child(div().flex_1().min_w_0().child(sentence_view(&self.sentence, self.offset, r.result.match_length, cx)))
+                    .child(div().flex_1().min_w_0().child(sentence_view(&self.sentence, r.result.match_start, r.result.match_length, cx)))
                     .child(crate::sound::button("say-sentence", "朗读整句", move |cx| crate::sound::play_sentence(&sentence, &target.0, &target.1, cx))),
             );
         } else if self.busy {
@@ -620,6 +761,6 @@ impl Render for LookupPanel {
         if let Some(s) = &self.status {
             root = root.child(div().flex_none().text_sm().text_color(theme.muted_foreground).child(s.clone()));
         }
-        root
+        root.into_any_element()
     }
 }

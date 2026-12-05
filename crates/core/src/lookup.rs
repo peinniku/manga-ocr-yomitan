@@ -46,6 +46,9 @@ pub struct LookupResult {
     pub entries: Vec<Entry>,
     /// Characters matched by the best entry, for highlighting.
     pub match_length: usize,
+    /// Where that match starts (character offset in the text); it can be
+    /// before the looked-up offset when the cursor is inside a word.
+    pub match_start: usize,
 }
 
 struct Dict {
@@ -244,9 +247,300 @@ pub fn lookup(db: &Db, text: &str, offset: usize, tokenizer_bases: &[(usize, Str
             .then(a.id.cmp(&b.id))
     });
     let entries = merge_same_word(entries.into_iter().map(|(e, _, _)| e).collect());
+    let entries = drop_repeats(entries);
     let entries: Vec<Entry> = entries.into_iter().take(MAX_ENTRIES).collect();
     let match_length = entries.first().map(|e| e.source_length).unwrap_or(0);
-    Ok(LookupResult { entries, match_length })
+    Ok(LookupResult { entries, match_length, match_start: offset })
+}
+
+/// A word the first (main) dictionary explains is not repeated from later
+/// ones: those only fill in what it lacks (set phrases like 仕方がない).
+fn drop_repeats(entries: Vec<Entry>) -> Vec<Entry> {
+    let best: HashMap<(&str, &str), i64> = entries.iter().fold(HashMap::new(), |mut m, e| {
+        let p = m.entry((e.expression.as_str(), e.reading.as_str())).or_insert(e.dict_priority);
+        *p = (*p).min(e.dict_priority);
+        m
+    });
+    let keep: Vec<bool> = entries.iter().map(|e| best[&(e.expression.as_str(), e.reading.as_str())] == e.dict_priority).collect();
+    entries.into_iter().zip(keep).filter_map(|(e, k)| k.then_some(e)).collect()
+}
+
+/// The word under the cursor at character `offset`, which may start before
+/// it: pointing at 強 in 勉強 finds 勉強, at 立 in 腹が立った finds 腹が立つ.
+///
+/// Scanning starts at the cursor and at the word boundaries the tokenizer
+/// sees shortly before it; among the matches that reach over the cursor, one
+/// that ends on a word boundary (大学|生活: 生活, not 大学生) and is longer
+/// wins. Person names the tokenizer knows (姓＋名) are offered too.
+pub fn lookup_at_cursor(db: &Db, text: &str, offset: usize) -> Result<LookupResult> {
+    let chars: Vec<char> = text.chars().collect();
+    let n = chars.len();
+    if offset >= n {
+        return Ok(LookupResult::default());
+    }
+    let tokens = crate::tokenize::tokenize(text);
+    let mut bounds: HashSet<usize> = tokens.iter().flat_map(|t| [t.start, t.end]).collect();
+    bounds.extend([0, n]);
+    // Where a word over the cursor may start: the cursor, earlier token
+    // starts, and every position in a kanji run (OCR text can tokenize oddly).
+    let mut starts: Vec<usize> = vec![offset];
+    for s in (offset.saturating_sub(8)..offset).rev() {
+        let in_kanji_run = offset - s <= 3 && chars[s..=offset].iter().all(|c| crate::kana::is_kanji(*c));
+        if bounds.contains(&s) || in_kanji_run {
+            starts.push(s);
+        }
+    }
+    let bases_at = |s: usize| -> Vec<(usize, String)> {
+        tokens.iter().filter(|t| t.start == s && t.base != t.surface).map(|t| (t.end - t.start, t.base.clone())).collect()
+    };
+    let mut results: Vec<LookupResult> = Vec::new();
+    for &s in starts.iter().take(7) {
+        let mut r = lookup(db, text, s, &bases_at(s))?;
+        // Only words that reach the cursor (from 大: 大学生 over 生, not 大学).
+        r.entries.retain(|e| s + e.source_length > offset);
+        // Names only where the sentence has a word boundary on both sides
+        // (今日|子供 is not 今日子), and not over a word of the same spelling
+        // unless the tokenizer reads it as a name here.
+        let words: HashSet<String> = r.entries.iter().filter(|e| !is_names_dict(&e.dict)).map(|e| e.expression.clone()).collect();
+        r.entries.retain(|e| {
+            if !is_names_dict(&e.dict) {
+                return true;
+            }
+            let end = s + e.source_length;
+            bounds.contains(&s)
+                && bounds.contains(&end)
+                && (!words.contains(&e.expression) || tokens.iter().any(|t| t.start >= s && t.end <= end && t.name_part().is_some()))
+        });
+        r.match_length = r.entries.first().map(|e| e.source_length).unwrap_or(0);
+        if !r.entries.is_empty() {
+            results.push(r);
+        }
+    }
+    // Best first: ends on a word boundary, longer, nearer the cursor.
+    let clean = |r: &LookupResult| bounds.contains(&(r.match_start + r.match_length));
+    results.sort_by(|a, b| {
+        clean(b).cmp(&clean(a)).then(b.match_length.cmp(&a.match_length)).then(b.match_start.cmp(&a.match_start))
+    });
+    let mut out = results.first().cloned().unwrap_or(LookupResult { match_start: offset, ..Default::default() });
+    // Then the other words over the cursor (the shorter one from the cursor itself).
+    // A couple from each: pointing into 自己 should not list every reading of 己.
+    for r in results.iter().skip(1) {
+        for e in r.entries.iter().take(2) {
+            if !out.entries.iter().any(|o| o.dict == e.dict && o.expression == e.expression && o.reading == e.reading) {
+                out.entries.push(e.clone());
+            }
+        }
+    }
+    out.entries = compact_names(std::mem::take(&mut out.entries), &tokens);
+    if let Some((start, name)) = name_at(&tokens, &chars, offset) {
+        if !out.entries.iter().any(|e| e.expression == name.expression) {
+            if name.source_length > out.match_length {
+                out.entries.insert(0, name);
+                out.match_start = start;
+                out.match_length = out.entries[0].source_length;
+            } else {
+                let at = out.entries.len().min(1);
+                out.entries.insert(at, name);
+            }
+        }
+    }
+    out.entries.truncate(MAX_ENTRIES);
+    Ok(out)
+}
+
+/// Dictionary title shown for names (found by the tokenizer, or from JMnedict).
+pub const NAMES: &str = "人名";
+
+/// A dictionary of proper names (JMnedict): its entries are shown as names.
+pub fn is_names_dict(title: &str) -> bool {
+    title.starts_with("JMnedict")
+}
+
+fn name_kind(tag: &str) -> &str {
+    match tag {
+        "surname" => "姓",
+        "given" => "名",
+        "fem" => "女性名",
+        "masc" => "男性名",
+        "person" => "人名",
+        "place" => "地名",
+        "station" => "駅名",
+        "organization" => "組織",
+        "company" => "会社",
+        "product" => "製品",
+        "work" => "作品",
+        "serv" => "サービス",
+        "char" => "キャラクター",
+        "ev" => "出来事",
+        "dei" => "神",
+        "group" => "グループ",
+        "fict" => "架空",
+        "myth" => "神話",
+        "obj" => "物",
+        "doc" => "文書",
+        "ship" => "船",
+        "unclass" => "固有名詞",
+        t => t,
+    }
+}
+
+/// JMnedict lists one written name several times (姓, 名, 地名…) and, when
+/// the reading is uncertain, puts the possible readings where a definition
+/// would be (田中 → たなか, たなた, …). Fold each name into one entry: the
+/// reading the tokenizer gives first, the kinds, and the other readings.
+fn compact_names(entries: Vec<Entry>, tokens: &[crate::tokenize::Token]) -> Vec<Entry> {
+    let is_kana = |s: &str| !s.is_empty() && s.chars().all(|c| ('\u{3041}'..='\u{30ff}').contains(&c));
+    let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
+    let mut groups: Vec<(usize, Vec<Entry>)> = Vec::new();
+    for e in entries {
+        if !is_names_dict(&e.dict) {
+            out.push(e);
+            continue;
+        }
+        match groups.iter_mut().find(|(_, g)| g[0].expression == e.expression) {
+            Some((_, g)) => g.push(e),
+            None => {
+                groups.push((out.len(), vec![e.clone()]));
+                out.push(e); // placeholder, replaced below
+            }
+        }
+    }
+    for (at, rows) in groups.into_iter().rev() {
+        let first = &rows[0];
+        let mut kinds: Vec<&str> = Vec::new();
+        let mut readings: Vec<String> = Vec::new();
+        let mut meanings: Vec<String> = Vec::new();
+        for r in &rows {
+            for t in r.def_tags.split_whitespace() {
+                let k = name_kind(t);
+                if !kinds.contains(&k) {
+                    kinds.push(k);
+                }
+            }
+            let gloss: Vec<String> = match &r.glossary {
+                Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+                Value::String(s) => vec![s.clone()],
+                _ => vec![],
+            };
+            if r.reading == r.expression && !gloss.is_empty() && gloss.iter().all(|g| is_kana(g)) {
+                readings.extend(gloss); // possible readings
+            } else {
+                let reading = if r.reading == r.expression && !is_kana(&r.expression) { None } else { Some(r.reading.clone()) };
+                if let Some(rd) = &reading {
+                    readings.push(rd.clone());
+                }
+                if !gloss.is_empty() {
+                    let g = gloss.join("; ");
+                    meanings.push(match reading {
+                        Some(rd) if rd != r.expression => format!("{rd}：{g}"),
+                        _ => g,
+                    });
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        readings.retain(|r| seen.insert(r.clone()));
+        let said = tokenizer_reading(tokens, &first.source);
+        let reading = said
+            .filter(|r| readings.iter().any(|x| kata_to_hira(x) == *r) || readings.is_empty())
+            .or_else(|| readings.first().map(|r| kata_to_hira(r)))
+            .unwrap_or_else(|| first.expression.clone());
+        // A kana name is read as written (アーニャ, not あーにゃ).
+        let reading = if kata_to_hira(&first.expression) == reading { first.expression.clone() } else { reading };
+        let others: Vec<&String> = readings.iter().filter(|r| kata_to_hira(r) != kata_to_hira(&reading)).take(6).collect();
+        let mut glossary = vec![Value::String(kinds.join("・"))];
+        glossary.extend(meanings.into_iter().take(3).map(Value::String));
+        if !others.is_empty() {
+            glossary.push(Value::String(format!("其他读法：{}", others.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("、"))));
+        }
+        let mut e = first.clone();
+        e.dict = NAMES.into();
+        e.reading = reading;
+        e.def_tags = kinds.join(" ");
+        e.glossary = Value::Array(glossary);
+        e.frequencies = rows.iter().find(|r| !r.frequencies.is_empty()).map(|r| r.frequencies.clone()).unwrap_or_default();
+        out[at] = e;
+    }
+    out
+}
+
+/// The tokenizer's hiragana reading of `surface` where it appears as whole
+/// tokens in `tokens`.
+fn tokenizer_reading(tokens: &[crate::tokenize::Token], surface: &str) -> Option<String> {
+    for i in 0..tokens.len() {
+        let mut text = String::new();
+        let mut reading = String::new();
+        for t in &tokens[i..] {
+            text.push_str(&t.surface);
+            reading.push_str(t.reading.as_deref()?);
+            if text == surface {
+                return Some(kata_to_hira(&reading));
+            }
+            if text.len() >= surface.len() {
+                break;
+            }
+        }
+    }
+    None
+}
+
+/// The person's name over `offset` (a family name and the given name after
+/// it count as one), as a dictionary-like entry, with its start.
+fn name_at(tokens: &[crate::tokenize::Token], chars: &[char], offset: usize) -> Option<(usize, Entry)> {
+    let i = tokens.iter().position(|t| t.start <= offset && offset < t.end && t.name_part().is_some())?;
+    let (mut a, mut b) = (i, i);
+    if tokens[i].name_part() == Some("名") && i > 0 && tokens[i - 1].name_part() == Some("姓") && tokens[i - 1].end == tokens[i].start {
+        a = i - 1;
+    }
+    if tokens[a].name_part() == Some("姓") && tokens.get(a + 1).is_some_and(|t| t.name_part() == Some("名") && t.start == tokens[a].end) {
+        b = a + 1;
+    }
+    let parts = &tokens[a..=b];
+    let (start, end) = (parts[0].start, parts[parts.len() - 1].end);
+    // A lone one-character "name" is more likely a word (誠, 望).
+    if end - start < 2 {
+        return None;
+    }
+    let expression: String = chars[start..end].iter().collect();
+    let reading: String = parts.iter().map(|t| t.reading.clone().unwrap_or_else(|| kata_to_hira(&t.surface))).collect();
+    let kind = match parts {
+        [_, _] => "姓名",
+        [t] => t.name_part().unwrap_or("人名"),
+        _ => "人名",
+    };
+    let gloss = match kind {
+        "姓" => "人名（姓）",
+        "名" => "人名（名）",
+        "姓名" => "人名（姓＋名）",
+        _ => "人名",
+    };
+    Some((
+        start,
+        Entry {
+            id: -1,
+            dict: NAMES.into(),
+            dict_priority: i64::MAX,
+            expression: expression.clone(),
+            reading,
+            def_tags: "人名".into(),
+            rules: String::new(),
+            score: 0.0,
+            sequence: None,
+            glossary: Value::Array(vec![Value::String(gloss.into())]),
+            source: expression,
+            source_length: end - start,
+            reasons: vec![],
+            frequencies: vec![],
+        },
+    ))
+}
+
+/// `lookup_at_cursor`'s name entry for a whole word, if it is a name (for a
+/// card's definitions).
+pub fn name_entry(word: &str) -> Option<Entry> {
+    let tokens = crate::tokenize::tokenize(word);
+    let chars: Vec<char> = word.chars().collect();
+    name_at(&tokens, &chars, 0).filter(|(s, e)| *s == 0 && e.source_length == chars.len()).map(|(_, e)| e)
 }
 
 /// One dictionary can have several entries for the same word (新明解 has a
@@ -256,7 +550,9 @@ fn merge_same_word(entries: Vec<Entry>) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
     let mut parts: Vec<Vec<Entry>> = Vec::new();
     for e in entries {
-        match out.iter().position(|o| o.dict == e.dict && o.expression == e.expression && o.reading == e.reading) {
+        // Name dictionaries are folded later (compact_names), with their kinds.
+        let same = |o: &Entry| !is_names_dict(&e.dict) && o.dict == e.dict && o.expression == e.expression && o.reading == e.reading;
+        match out.iter().position(same) {
             Some(i) => parts[i].push(e),
             None => {
                 out.push(e.clone());
@@ -473,5 +769,90 @@ mod tests {
         let r = lookup(&db, "部屋", 0, &[]).unwrap();
         assert_eq!(r.entries.len(), 1);
         assert_eq!(r.entries[0].glossary, serde_json::json!(["room", "kanji"]));
+    }
+
+    fn cursor_fixture() -> Db {
+        let db = fixture();
+        db.lock()
+            .execute_batch(
+                r#"
+                INSERT INTO dictionaries(id, title, priority, enabled) VALUES (3, 'Fallback', 3, 1);
+                INSERT INTO terms(dict_id, expression, reading, def_tags, rules, score, glossary) VALUES
+                  (1, '勉', 'べん', '造', '', 0, '["kanji"]'),
+                  (1, '強', 'きょう', '造', '', 0, '["kanji"]'),
+                  (1, '大学', 'だいがく', '', '', 0, '["university"]'),
+                  (1, '大学生', 'だいがくせい', '', '', 0, '["student"]'),
+                  (1, '生活', 'せいかつ', '', '', 0, '["life"]'),
+                  (1, '腹', 'はら', '', '', 0, '["belly"]'),
+                  (1, '腹が立つ', 'はらがたつ', '', 'v5', 0, '["get angry"]'),
+                  (1, '立つ', 'たつ', '', 'v5', 0, '["stand"]'),
+                  (1, '仕方', 'しかた', '', '', 0, '["way"]'),
+                  (3, '仕方', 'しかた', '', '', 0, '["way (fallback)"]'),
+                  (3, '仕方がない', 'しかたがない', '', 'adj-i', 0, '["it cannot be helped"]');
+                "#,
+            )
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn the_word_under_the_cursor_may_start_before_it() {
+        let db = cursor_fixture();
+        let r = lookup_at_cursor(&db, "勉強している", 1).unwrap();
+        assert_eq!((r.entries[0].expression.as_str(), r.match_start, r.match_length), ("勉強", 0, 6));
+        // Ends on a word boundary: 大学|生活.
+        let r = lookup_at_cursor(&db, "大学生活", 2).unwrap();
+        assert_eq!((r.entries[0].expression.as_str(), r.match_start), ("生活", 2));
+        // A set phrase, conjugated, pointed at in the middle.
+        let r = lookup_at_cursor(&db, "腹が立った", 2).unwrap();
+        assert_eq!((r.entries[0].expression.as_str(), r.match_start, r.match_length), ("腹が立つ", 0, 5));
+        assert!(r.entries.iter().any(|e| e.expression == "立つ"));
+    }
+
+    #[test]
+    fn later_dictionaries_only_fill_gaps() {
+        let db = cursor_fixture();
+        let r = lookup_at_cursor(&db, "仕方がない", 0).unwrap();
+        assert_eq!(r.entries[0].expression, "仕方がない");
+        let shikata: Vec<&str> = r.entries.iter().filter(|e| e.expression == "仕方").map(|e| e.dict.as_str()).collect();
+        assert_eq!(shikata, ["Test"]);
+    }
+
+    #[test]
+    fn person_names() {
+        let db = cursor_fixture();
+        let r = lookup_at_cursor(&db, "田中太郎です", 1).unwrap();
+        assert_eq!((r.entries[0].expression.as_str(), r.entries[0].dict.as_str(), r.match_start, r.match_length), ("田中太郎", NAMES, 0, 4));
+        assert_eq!(r.entries[0].reading, "たなかたろう");
+        assert!(name_entry("佐藤").is_some());
+        assert!(name_entry("勉強").is_none());
+    }
+
+    #[test]
+    fn jmnedict_names_fold_and_respect_word_boundaries() {
+        let db = cursor_fixture();
+        db.lock()
+            .execute_batch(
+                r#"
+                INSERT INTO dictionaries(id, title, priority, enabled) VALUES (4, 'JMnedict [test]', 4, 1);
+                INSERT INTO terms(dict_id, expression, reading, def_tags, rules, score, glossary) VALUES
+                  (1, '今日', 'きょう', '', '', 0, '["today"]'),
+                  (1, '子供', 'こども', '', '', 0, '["child"]'),
+                  (4, '今日子', '今日子', 'fem', '', 0, '["いまこ","きょうこ"]'),
+                  (4, '新宿', '新宿', 'place', '', 0, '["あらじゅく","しんじゅく"]'),
+                  (4, '新宿', '新宿', 'surname', '', 0, '["しんじゅく"]'),
+                  (4, '今日', '今日', 'given', '', 0, '["きょう"]');
+                "#,
+            )
+            .unwrap();
+        // 今日|子供: not the name 今日子; no name over the word 今日 either.
+        let r = lookup_at_cursor(&db, "今日子供と遊んだ", 0).unwrap();
+        assert_eq!(r.entries[0].expression, "今日");
+        assert!(r.entries.iter().all(|e| e.dict != NAMES));
+        // One entry for 新宿, read the way the tokenizer reads it.
+        let r = lookup_at_cursor(&db, "新宿で会おう", 0).unwrap();
+        assert_eq!((r.entries[0].expression.as_str(), r.entries[0].dict.as_str(), r.entries[0].reading.as_str()), ("新宿", NAMES, "しんじゅく"));
+        assert_eq!(r.entries.iter().filter(|e| e.expression == "新宿").count(), 1);
+        assert_eq!(r.entries[0].glossary, serde_json::json!(["地名・姓", "其他读法：あらじゅく"]));
     }
 }

@@ -13,7 +13,8 @@ const base = {
   name: 'pic_yomi',
   version,
   description: '按住 Shift 识别网页图片中的日语，查词、中文解释、一键加入生词本（配合 pic_yomi 桌面程序）。',
-  permissions: ['storage', 'activeTab'],
+  // declarativeNetRequestWithHostAccess: send the Referer some image hosts demand (pixiv).
+  permissions: ['storage', 'activeTab', 'declarativeNetRequestWithHostAccess'],
   host_permissions: ['<all_urls>'],
   action: { default_title: 'pic_yomi', default_popup: 'popup.html' },
   content_scripts: [{ matches: ['<all_urls>'], js: ['content.js'], run_at: 'document_idle', all_frames: false }],

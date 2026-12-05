@@ -34,8 +34,12 @@ export function Ruby({ segments, highlight }) {
         const from = Math.max(a, start) - start;
         const to = Math.min(b, pos) - start;
         if (s.r) {
+          // A long reading may reach over a neighbour without furigana, but
+          // never over one with its own (それ would overlap), as on desktop.
+          const plain = (n) => n && !n.r && n.t.trim();
+          const reach = `${plain(segments[i - 1]) ? ' ol' : ''}${plain(segments[i + 1]) ? ' or' : ''}`;
           const body = (
-            <ruby>
+            <ruby class={reach.trim() || undefined}>
               {s.t}
               <rt>{s.r}</rt>
             </ruby>

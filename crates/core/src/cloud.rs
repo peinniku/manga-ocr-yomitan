@@ -172,6 +172,12 @@ fn uploaded(db: &Db, key: &str) -> bool {
     db.lock().query_row("SELECT 1 FROM cloud_uploads WHERE key=?1", [key], |_| Ok(())).is_ok()
 }
 
+/// Upload the word's clip again (after it was replaced).
+pub fn reupload_word(db: &Db, expression: &str, reading: &str) -> Result<()> {
+    db.lock().execute("DELETE FROM cloud_uploads WHERE key LIKE 'audio|%' AND key LIKE ?1", [format!("%||{expression}|{reading}")])?;
+    Ok(())
+}
+
 fn mark_uploaded(db: &Db, key: &str) -> Result<()> {
     db.lock().execute("INSERT OR IGNORE INTO cloud_uploads(key, at) VALUES(?1, ?2)", params![key, crate::now_ms()])?;
     Ok(())
