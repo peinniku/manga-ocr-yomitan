@@ -7,6 +7,7 @@ export function Picture({ id }) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
     let alive = true;
+    setSrc(null);
     if (id) mediaUrl(id).then((u) => alive && setSrc(u));
     return () => (alive = false);
   }, [id]);

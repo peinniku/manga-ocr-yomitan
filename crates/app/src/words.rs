@@ -47,6 +47,7 @@ impl WordsView {
                 // Newest first.
                 this.cards.sort_by(|a, b| b.card.created_at.cmp(&a.card.created_at));
                 this.loaded = true;
+                this.load_picture(cx);
                 cx.notify();
             })
             .ok();
@@ -56,19 +57,30 @@ impl WordsView {
 
     /// Load the picture of the card just expanded.
     fn load_picture(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.expanded.clone() else { return };
+        let Some(id) = self.expanded.clone() else {
+            self.picture = None;
+            return;
+        };
         if self.picture.as_ref().is_some_and(|(p, _)| *p == id) {
             return;
         }
+        self.picture = None;
         let Some(media) = self.cards.iter().find(|c| c.card.id == id).and_then(|c| c.card.media_id.clone()) else { return };
         let service = svc(cx);
         cx.spawn(async move |this, cx| {
             let bytes = cx.background_spawn(async move { picyomi_core::cards::load_media(&service.db, &media) }).await;
-            if let Ok(Some((bytes, _))) = bytes {
-                let img = std::sync::Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes));
+            if let Ok(Some((bytes, mime))) = bytes {
+                let fmt = match mime.as_str() {
+                    "image/png" => ImageFormat::Png,
+                    "image/webp" => ImageFormat::Webp,
+                    _ => ImageFormat::Jpeg,
+                };
+                let img = std::sync::Arc::new(Image::from_bytes(fmt, bytes));
                 this.update(cx, |this, cx| {
-                    this.picture = Some((id, img));
-                    cx.notify();
+                    if this.expanded.as_deref() == Some(id.as_str()) {
+                        this.picture = Some((id, img));
+                        cx.notify();
+                    }
                 })
                 .ok();
             }
@@ -142,7 +154,6 @@ impl WordsView {
                 .when(confirming, |d| {
                     d.child(Button::new(SharedString::from(format!("cancel-{id}"))).xsmall().ghost().label("取消").on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_delete = None;
-                        this.load_picture(cx);
                         cx.notify();
                     })))
                 })
@@ -234,6 +245,7 @@ impl Render for WordsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.expanded = if this.expanded.as_deref() == Some(toggle_id.as_str()) { None } else { Some(toggle_id.clone()) };
                         this.confirm_delete = None;
+                        this.load_picture(cx);
                         cx.notify();
                     }))
                     .child(
