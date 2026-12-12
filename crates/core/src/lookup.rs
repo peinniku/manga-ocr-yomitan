@@ -248,9 +248,136 @@ pub fn lookup(db: &Db, text: &str, offset: usize, tokenizer_bases: &[(usize, Str
     });
     let entries = merge_same_word(entries.into_iter().map(|(e, _, _)| e).collect());
     let entries = drop_repeats(entries);
+    let mut entries = bridge_higher_priority(db, &dicts, entries)?;
+    entries.sort_by(|a, b| b.source_length.cmp(&a.source_length).then(a.dict_priority.cmp(&b.dict_priority)));
     let entries: Vec<Entry> = entries.into_iter().take(MAX_ENTRIES).collect();
     let match_length = entries.first().map(|e| e.source_length).unwrap_or(0);
     Ok(LookupResult { entries, match_length, match_start: offset })
+}
+
+fn is_subseq(needle: &[char], haystack: &[char]) -> bool {
+    let mut it = haystack.iter();
+    needle.iter().all(|c| it.any(|h| h == c))
+}
+
+fn kanji_variant(a: &str, b: &str) -> bool {
+    let ka: Vec<char> = a.chars().filter(|c| crate::kana::is_kanji(*c)).collect();
+    let kb: Vec<char> = b.chars().filter(|c| crate::kana::is_kanji(*c)).collect();
+    !ka.is_empty() && !kb.is_empty() && (is_subseq(&ka, &kb) || is_subseq(&kb, &ka))
+}
+
+/// When a word only matched a lower-priority dictionary under a mixed/variant
+/// spelling (総なめ in Jitendex, while 新明解 files it under 総嘗め), bridge
+/// across to higher-priority dictionaries with the same reading — gated by the
+/// fallback dictionary's own `sequence` siblings or a kanji-subsequence check
+/// so unrelated homophones are never pulled in.
+fn bridge_higher_priority(db: &Db, dicts: &HashMap<i64, Dict>, entries: Vec<Entry>) -> Result<Vec<Entry>> {
+    let Some(min_prio) = dicts.values().filter(|d| !is_names_dict(&d.title)).map(|d| d.priority).min() else {
+        return Ok(entries);
+    };
+    let dict_id_of = |title: &str| dicts.iter().find(|(_, d)| d.title == title).map(|(&id, _)| id);
+
+    let mut covered: HashMap<(usize, String), i64> = HashMap::new();
+    for e in &entries {
+        if !is_names_dict(&e.dict) && !e.reading.is_empty() {
+            let p = covered.entry((e.source_length, kata_to_hira(&e.reading))).or_insert(e.dict_priority);
+            *p = (*p).min(e.dict_priority);
+        }
+    }
+
+    let mut out = Vec::with_capacity(entries.len());
+    for e in entries {
+        let hira = kata_to_hira(&e.reading);
+        if is_names_dict(&e.dict)
+            || e.dict_priority <= min_prio
+            || hira.is_empty()
+            || covered.get(&(e.source_length, hira.clone())).is_some_and(|&p| p < e.dict_priority)
+        {
+            out.push(e);
+            continue;
+        }
+        let mut siblings: HashSet<String> = HashSet::new();
+        if let (Some(seq), Some(did)) = (e.sequence, dict_id_of(&e.dict)) {
+            let c = db.lock();
+            let mut st = c.prepare_cached(
+                "SELECT expression FROM terms WHERE reading IN (?1, ?2) AND dict_id = ?3 AND sequence = ?4",
+            )?;
+            let rows = st.query_map(rusqlite::params![&e.reading, &hira, did, seq], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                siblings.insert(row?);
+            }
+        }
+        let mut cands: Vec<(Entry, bool)> = Vec::new();
+        {
+            let c = db.lock();
+            let mut st = c.prepare_cached(
+                "SELECT id, dict_id, expression, reading, def_tags, rules, score, glossary, sequence FROM terms
+                 WHERE reading IN (?1, ?2)",
+            )?;
+            let mut q = st.query(rusqlite::params![&e.reading, &hira])?;
+            while let Some(r) = q.next()? {
+                let dict_id: i64 = r.get(1)?;
+                let Some(d) = dicts.get(&dict_id) else { continue };
+                if d.priority >= e.dict_priority || is_names_dict(&d.title) {
+                    continue;
+                }
+                let expression: String = r.get(2)?;
+                let reading: String = r.get(3)?;
+                let def_tags = r.get::<_, Option<String>>(4)?.unwrap_or_default();
+                let is_sibling = siblings.contains(&expression);
+                if (!is_sibling && !kanji_variant(&e.expression, &expression)) || def_tags.split_whitespace().any(|t| t == "造") {
+                    continue;
+                }
+                cands.push((
+                    Entry {
+                        id: r.get(0)?,
+                        dict: d.title.clone(),
+                        dict_priority: d.priority,
+                        expression,
+                        reading,
+                        def_tags,
+                        rules: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                        score: r.get::<_, Option<f64>>(6)?.unwrap_or(0.0),
+                        sequence: r.get(8)?,
+                        glossary: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or(Value::Null),
+                        source: e.source.clone(),
+                        source_length: e.source_length,
+                        reasons: e.reasons.clone(),
+                        frequencies: vec![],
+                    },
+                    is_sibling,
+                ));
+            }
+        }
+        if cands.is_empty() {
+            out.push(e);
+            continue;
+        }
+        let best_prio = cands.iter().map(|(x, _)| x.dict_priority).min().unwrap();
+        cands.retain(|(x, _)| x.dict_priority == best_prio);
+        if cands.iter().any(|(_, sib)| *sib) {
+            cands.retain(|(_, sib)| *sib);
+        }
+        let tail = e.expression.chars().last();
+        cands.sort_by(|(a, _), (b, _)| {
+            (b.expression.chars().last() == tail)
+                .cmp(&(a.expression.chars().last() == tail))
+                .then(b.score.total_cmp(&a.score))
+                .then(a.id.cmp(&b.id))
+        });
+        let bridged = merge_same_word(cands.into_iter().map(|(x, _)| x).collect());
+        if let Some(mut best) = bridged.into_iter().next() {
+            let freqs = frequencies(db, dicts, &best.expression, &best.reading)?;
+            best.frequencies = if freqs.is_empty() { e.frequencies } else { freqs };
+            covered.insert((best.source_length, hira), best.dict_priority);
+            if !out.iter().any(|o| o.dict == best.dict && o.expression == best.expression && o.reading == best.reading) {
+                out.push(best);
+            }
+        } else {
+            out.push(e);
+        }
+    }
+    Ok(out)
 }
 
 /// A word the first (main) dictionary explains is not repeated from later
@@ -612,10 +739,39 @@ pub fn sentence_at(text: &str, offset: usize) -> (String, usize) {
 }
 
 /// `word_span` for a card's word, also when the sentence spells it in kana
-/// (うなだれる for 項垂れる).
+/// (うなだれる for 項垂れる) or mixed kana/kanji (総なめ for 総嘗め).
 pub fn find_word(text: &str, expression: &str, reading: &str) -> Option<std::ops::Range<usize>> {
     let hira = crate::kana::kata_to_hira(reading);
-    word_span(text, expression).or_else(|| word_span(text, &hira)).or_else(|| word_span(text, &crate::kana::hira_to_kata(&hira)))
+    word_span(text, expression)
+        .or_else(|| word_span(text, &hira))
+        .or_else(|| word_span(text, &crate::kana::hira_to_kata(&hira)))
+        .or_else(|| reading_span(text, &hira))
+}
+
+/// Byte range of 1–3 contiguous tokens whose combined reading matches `hira`.
+fn reading_span(text: &str, hira: &str) -> Option<std::ops::Range<usize>> {
+    if hira.chars().count() < 2 {
+        return None;
+    }
+    let tokens = crate::tokenize::tokenize(text);
+    let char_bytes: Vec<usize> = text.char_indices().map(|(i, _)| i).chain(std::iter::once(text.len())).collect();
+    for i in 0..tokens.len() {
+        let mut rd = String::new();
+        for t in tokens[i..].iter().take(3) {
+            if let Some(r) = &t.reading {
+                rd.push_str(&kata_to_hira(r));
+            } else {
+                rd.push_str(&kata_to_hira(&t.surface));
+            }
+            if rd == hira {
+                return Some(char_bytes[tokens[i].start]..char_bytes[t.end]);
+            }
+            if rd.len() >= hira.len() {
+                break;
+            }
+        }
+    }
+    None
 }
 
 /// Byte range of `word` in `sentence`, also when it appears inflected:
@@ -854,5 +1010,40 @@ mod tests {
         assert_eq!((r.entries[0].expression.as_str(), r.entries[0].dict.as_str(), r.entries[0].reading.as_str()), ("新宿", NAMES, "しんじゅく"));
         assert_eq!(r.entries.iter().filter(|e| e.expression == "新宿").count(), 1);
         assert_eq!(r.entries[0].glossary, serde_json::json!(["地名・姓", "其他读法：あらじゅく"]));
+    }
+
+    #[test]
+    fn bridges_mixed_kana_variants_to_higher_priority_dict() {
+        let db = cursor_fixture();
+        db.lock()
+            .execute_batch(
+                r#"
+                INSERT INTO terms(dict_id, expression, reading, def_tags, rules, score, glossary, sequence) VALUES
+                  (1, '総嘗め', 'そうなめ', '', '', 0, '["全部夺取（日日）"]', NULL),
+                  (1, '総嘗', 'そうなめ', '', '', 0, '["全部夺取（旧送假名）"]', NULL),
+                  (3, '総なめ', 'そうなめ', '', '', 0, '["clean sweep"]', 1708710),
+                  (3, '総嘗め', 'そうなめ', '', '', 0, '["clean sweep"]', 1708710),
+                  (1, '子供', 'こども', '', '', 0, '["小孩（日日）"]', NULL),
+                  (3, '子ども', 'こども', '', '', 0, '["child"]', 1307850),
+                  (3, '子供', 'こども', '', '', 0, '["child"]', 1307850),
+                  (1, '奇策', 'きさく', '', '', 0, '["奇计"]', NULL),
+                  (3, '気さく', 'きさく', '', '', 0, '["frank"]', 9999999);
+                "#,
+            )
+            .unwrap();
+        // 総なめ bridges to 新明解-style primary dict 総嘗め (not 総嘗, not English fallback).
+        let r = lookup_at_cursor(&db, "GTA6総なめだった", 4).unwrap();
+        assert_eq!((r.entries[0].dict.as_str(), r.entries[0].expression.as_str(), r.entries[0].reading.as_str()), ("Test", "総嘗め", "そうなめ"));
+        assert_eq!(r.match_length, 3);
+        assert!(r.entries.iter().all(|e| e.dict != "Fallback"));
+        // 子ども bridges to 子供 in primary dict.
+        let r = lookup_at_cursor(&db, "子どもが遊ぶ", 0).unwrap();
+        assert_eq!((r.entries[0].dict.as_str(), r.entries[0].expression.as_str()), ("Test", "子供"));
+        // Unrelated homophone (気さく vs 奇策) must NOT be bridged.
+        let r = lookup_at_cursor(&db, "気さくな人", 0).unwrap();
+        assert_eq!((r.entries[0].dict.as_str(), r.entries[0].expression.as_str()), ("Fallback", "気さく"));
+        // Mixed-kana occurrence is still highlighted for the canonical card.
+        let s = "GTA6総なめだった";
+        assert_eq!(find_word(s, "総嘗め", "そうなめ").map(|r| &s[r]), Some("総なめ"));
     }
 }

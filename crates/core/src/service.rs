@@ -198,6 +198,12 @@ impl Service {
             defs.push(Definition { dict: e.dict.clone(), def_tags: e.def_tags.clone(), glossary: e.glossary.clone() });
         }
         if defs.is_empty() {
+            for e in r.entries.iter().filter(|e| e.source == expression && (reading.is_empty() || e.reading == reading)) {
+                freq = freq.or_else(|| e.frequencies.first().and_then(|f| f.display.clone()));
+                defs.push(Definition { dict: e.dict.clone(), def_tags: e.def_tags.clone(), glossary: e.glossary.clone() });
+            }
+        }
+        if defs.is_empty() {
             if let Some(e) = lookup::name_entry(expression).filter(|e| reading.is_empty() || e.reading == reading) {
                 defs.push(Definition { dict: e.dict, def_tags: e.def_tags, glossary: e.glossary });
             }
