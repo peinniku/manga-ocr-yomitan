@@ -1,5 +1,6 @@
 // Assemble the extension for Chrome and Firefox/Zen: dist/chrome, dist/firefox.
 //   node extension/build.mjs
+//   node extension/build.mjs --zen   # also open the .xpi in Zen for 1-click install/update
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -43,3 +44,8 @@ const xpi = join(here, 'dist', 'picyomi-firefox.xpi');
 rmSync(xpi, { force: true });
 execFileSync('zip', ['-q', '-r', '-X', xpi, '.'], { cwd: join(here, 'dist', 'firefox') });
 console.log(`built ${xpi}`);
+
+if (process.argv.includes('--zen')) {
+  execFileSync('open', ['-a', 'Zen', xpi], { stdio: 'inherit' });
+  console.log('opened in Zen (click Add to install/update)');
+}

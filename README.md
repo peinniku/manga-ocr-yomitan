@@ -84,7 +84,7 @@ node extension/build.mjs
 Install for your browser:
 
 - **Chrome / Chromium**: Open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select `extension/dist/chrome`.
-- **Zen**: Zen allows disabling extension signature checks so the local `.xpi` stays installed across restarts. Set `xpinstall.signatures.required` to `false` in `about:config`, then go to `about:addons` → gear icon → **Install Add-on From File** → select `extension/dist/picyomi-firefox.xpi`.
+- **Zen**: Zen allows disabling extension signature checks so the local `.xpi` stays installed across restarts. Set `xpinstall.signatures.required` to `false` in `about:config` once, then run `node extension/build.mjs --zen` (or install `extension/dist/picyomi-firefox.xpi` from `about:addons` → gear icon → **Install Add-on From File**) to install or hot-update in one click.
 - **Firefox**: Release builds require Mozilla-signed extensions:
   - Temporary: `about:debugging` → **This Firefox** → **Load Temporary Add-on** → select `extension/dist/firefox/manifest.json` (removed when Firefox closes).
   - Permanent: Self-sign as unlisted with a free AMO account: `npx web-ext sign --channel=unlisted --source-dir extension/dist/firefox --api-key=… --api-secret=…`.

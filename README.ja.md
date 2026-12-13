@@ -84,7 +84,7 @@ node extension/build.mjs
 ブラウザごとの導入手順：
 
 - **Chrome / Chromium**：`chrome://extensions` を開く →「デベロッパー モード」をオン →「パッケージ化されていない拡張機能を読み込む」→ `extension/dist/chrome` を選択。
-- **Zen**：Zen は拡張機能の署名チェックを無効化できるため、ローカルの `.xpi` をそのままインストールでき、再起動後も維持されます。`about:config` で `xpinstall.signatures.required` を `false` に設定し、`about:addons` → 右上の歯車 →「ファイルからアドオンをインストール」→ `extension/dist/picyomi-firefox.xpi` を選択。
+- **Zen**：Zen は拡張機能の署名チェックを無効化できるため、ローカルの `.xpi` をそのままインストールでき、再起動後も維持されます。初回のみ `about:config` で `xpinstall.signatures.required` を `false` に設定し、以降は `node extension/build.mjs --zen` を実行（または `about:addons` → 右上の歯車 →「ファイルからアドオンをインストール」から `extension/dist/picyomi-firefox.xpi` を選択）すればワンクリックで導入・更新できます。
 - **Firefox**：正式版では Mozilla による署名が必要です：
   - 一時的に試す：`about:debugging` →「この Firefox」→「一時的なアドオンを読み込む」→ `extension/dist/firefox/manifest.json` を選択（ブラウザ終了で解除）。
   - 継続して使う：AMO アカウントで unlisted 署名（無料）を実施：`npx web-ext sign --channel=unlisted --source-dir extension/dist/firefox --api-key=… --api-secret=…`。

@@ -81,7 +81,7 @@ node extension/build.mjs
 按浏览器选择加载方式：
 
 - **Chrome / Chromium**：打开 `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择 `extension/dist/chrome`。
-- **Zen**：Zen 允许关闭扩展签名校验，可直接安装本地 `.xpi` 且重启后保留。在 `about:config` 将 `xpinstall.signatures.required` 设为 `false`，再打开 `about:addons` → 右上角齿轮 →「从文件安装附加组件」→ 选择 `extension/dist/picyomi-firefox.xpi`。
+- **Zen**：Zen 允许关闭扩展签名校验，可直接安装本地 `.xpi` 且重启后保留。首次在 `about:config` 将 `xpinstall.signatures.required` 设为 `false`，之后直接运行 `node extension/build.mjs --zen`（或在 `about:addons` → 右上角齿轮 →「从文件安装附加组件」选择 `extension/dist/picyomi-firefox.xpi`）即可一键安装或热更新。
 - **Firefox**：正式版要求扩展经过 Mozilla 签名：
   - 临时试用：`about:debugging` →「此 Firefox」→「临时载入附加组件」→ 选择 `extension/dist/firefox/manifest.json`（关闭浏览器后失效）。
   - 永久安装：使用自己的 AMO 账号免费自签名（unlisted）：`npx web-ext sign --channel=unlisted --source-dir extension/dist/firefox --api-key=… --api-secret=…`。
