@@ -43,7 +43,7 @@
     }
 
     /* popup */
-    .pop { position: fixed; z-index: 2147483647; width: 384px; max-height: 460px; overflow: auto; overscroll-behavior: contain;
+    .pop { position: fixed; z-index: 2147483647; width: 384px; max-height: 460px; overflow: auto; overscroll-behavior: contain; pointer-events: auto;
       background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px 12px;
       box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 10px 28px rgba(0,0,0,.14), 0 28px 56px rgba(0,0,0,.08);
       -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6);
@@ -143,18 +143,54 @@
     }
   `;
 
+  const VOID_FS = /^(IMG|VIDEO|CANVAS|IFRAME|OBJECT|EMBED)$/;
   let host, root, ui;
+
+  /** Container that paints above any active HTML5 fullscreen element. */
+  function uiParent() {
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fs && !VOID_FS.test(fs.tagName)) return fs;
+    return document.documentElement;
+  }
+
+  /** Keep <picyomi-ui> visible in the Top Layer during fullscreen (and back on exit). */
+  function mountHost() {
+    if (!host) return;
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    const target = uiParent();
+    if (host.parentNode !== target) target.appendChild(host);
+    // If a void element like <img> itself is fullscreened, it cannot hold children;
+    // promote <picyomi-ui> to the Top Layer via the Popover API instead.
+    const needPopover = !!fs && VOID_FS.test(fs.tagName);
+    if (needPopover && typeof host.showPopover === 'function') {
+      if (host.getAttribute('popover') !== 'manual') {
+        host.setAttribute('popover', 'manual');
+        css(host, {
+          position: 'fixed', inset: '0', width: '0', height: '0',
+          margin: '0', padding: '0', border: '0', background: 'transparent',
+          overflow: 'visible', 'pointer-events': 'none',
+        });
+      }
+      try { if (!host.matches(':popover-open')) host.showPopover(); } catch (_) {}
+    } else if (host.hasAttribute('popover')) {
+      try { host.hidePopover(); } catch (_) {}
+      host.removeAttribute('popover');
+      host.removeAttribute('style');
+    }
+  }
+
   function ensureUi() {
-    if (host && host.isConnected) return;
-    host = document.createElement('picyomi-ui');
-    root = host.attachShadow({ mode: 'closed' });
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(STYLE);
-    root.adoptedStyleSheets = [sheet];
-    ui = document.createElement('div');
-    ui.className = 'ui';
-    root.appendChild(ui);
-    document.documentElement.appendChild(host);
+    if (!host) {
+      host = document.createElement('picyomi-ui');
+      root = host.attachShadow({ mode: 'closed' });
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(STYLE);
+      root.adoptedStyleSheets = [sheet];
+      ui = document.createElement('div');
+      ui.className = 'ui';
+      root.appendChild(ui);
+    }
+    mountHost();
   }
 
   function el(tag, cls, text) {
@@ -287,11 +323,18 @@
         layer.appendChild(g);
       }
     });
-    (img.closest('dialog[open]') || document.body).appendChild(layer);
+    const layerParent = () => {
+      const fs = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fs && !VOID_FS.test(fs.tagName) && fs.contains(img)) return fs;
+      return img.closest('dialog[open]') || document.body;
+    };
+    layerParent().appendChild(layer);
 
     let lastKey = '';
     function place() {
       if (!document.contains(img)) return cleanup();
+      const target = layerParent();
+      if (layer.parentNode !== target) target.appendChild(layer);
       const r = img.getBoundingClientRect();
       const k = `${r.left}|${r.top}|${r.width}|${r.height}|${showText}`;
       if (k === lastKey) return;
@@ -856,6 +899,14 @@
 
   // Marks are fixed to where the word was; scrolling moves the word away.
   window.addEventListener('scroll', () => { if (marks.length) clearMarks(); }, { capture: true, passive: true });
+  // Reparent UI into/out of fullscreen Top Layer and refresh overlay coordinates.
+  function onFullscreen() {
+    mountHost();
+    if (marks.length) clearMarks();
+    refreshOverlays();
+  }
+  document.addEventListener('fullscreenchange', onFullscreen);
+  document.addEventListener('webkitfullscreenchange', onFullscreen);
 
   api.runtime.onMessage.addListener((msg) => {
     if (msg && msg.type === 'toggleText') {
