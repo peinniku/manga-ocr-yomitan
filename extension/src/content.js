@@ -226,6 +226,14 @@
     });
   }
 
+  function imageToDataUrl(img) {
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    c.getContext('2d').drawImage(img, 0, 0);
+    return c.toDataURL('image/jpeg', 0.92);
+  }
+
   async function ocrImage(img) {
     if (!eligible(img) || pending.has(img)) return;
     const existing = overlays.get(img);
@@ -236,7 +244,14 @@
     const stopScan = scanFrame(img);
     try {
       const src = imgSrc(img);
-      const payload = src.startsWith('data:') ? { src: `data:${src.length}:${src.slice(-64)}`, dataUrl: src } : { src };
+      let payload;
+      if (src.startsWith('data:')) {
+        payload = { src: `data:${src.length}:${src.slice(-64)}`, dataUrl: src };
+      } else if (src.startsWith('blob:')) {
+        payload = { src, dataUrl: imageToDataUrl(img) };
+      } else {
+        payload = { src };
+      }
       const { key, page } = await send('ocr', payload);
       const n = page.blocks.length;
       attachOverlay(img, src, key, page);
